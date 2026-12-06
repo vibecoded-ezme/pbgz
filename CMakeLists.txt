@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.17)
-project(pbgz VERSION 0.3.0 LANGUAGES C CXX)
+project(pbgz VERSION 0.3.1 LANGUAGES C CXX)
+
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -9,12 +10,13 @@ if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
 endif()
 
-option(PBGZ_WITH_ISAL "Use ISA-L for rapidgzip chunk decoding on x86" ON)
+option(PBGZ_WITH_ISAL "Use ISA-L for rapidgzip chunk decoding on x86-64" ON)
 option(PBGZ_FETCH_ISAL "Fetch ISA-L if no system copy is found" ON)
-option(PBGZ_NATIVE "Compile with -march=native (non-portable, little gain here)" OFF)
-option(PBGZ_LTO "Enable interprocedural optimization (neutral here; deps are not LTO)" OFF)
+option(PBGZ_NATIVE "Compile with -march=native (non-portable)" OFF)
+option(PBGZ_LTO "Enable interprocedural optimization (dependencies are not LTO)" OFF)
 option(PBGZ_SANITIZE "Enable AddressSanitizer/UBSan" OFF)
 option(PBGZ_TSAN "Enable ThreadSanitizer" OFF)
+option(PBGZ_MIMALLOC "Use mimalloc as the process allocator" OFF)
 
 set(PBGZ_PGO "OFF" CACHE STRING "Profile-guided optimization: OFF, generate, or use")
 set(PBGZ_PGO_DIR "${CMAKE_BINARY_DIR}/pgo" CACHE PATH "Directory holding PGO profile data")
@@ -79,6 +81,7 @@ set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
 set(WITH_GTEST OFF CACHE BOOL "" FORCE)
 set(WITH_BENCHMARKS OFF CACHE BOOL "" FORCE)
 set(ZLIB_ENABLE_TESTS OFF CACHE BOOL "" FORCE)
+set(SKIP_INSTALL_ALL ON CACHE BOOL "" FORCE)
 set(ZLIBNG_ENABLE_TESTS OFF CACHE BOOL "" FORCE)
 FetchContent_Declare(zlibng
   GIT_REPOSITORY https://github.com/zlib-ng/zlib-ng.git
@@ -256,4 +259,22 @@ else()
   message(STATUS "pbgz: ISA-L disabled by PBGZ_WITH_ISAL=OFF")
 endif()
 
-install(TARGETS pbgz RUNTIME DESTINATION bin)
+if(PBGZ_MIMALLOC)
+  set(MI_BUILD_SHARED OFF CACHE BOOL "" FORCE)
+  set(MI_BUILD_STATIC ON CACHE BOOL "" FORCE)
+  set(MI_BUILD_OBJECT OFF CACHE BOOL "" FORCE)
+  set(MI_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+  set(MI_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
+  set(MI_OVERRIDE ON CACHE BOOL "" FORCE)
+  set(MI_OVERRIDE_CXX ON CACHE BOOL "" FORCE)
+  FetchContent_Declare(mimalloc
+    GIT_REPOSITORY https://github.com/microsoft/mimalloc.git
+    GIT_TAG a959ed113802407dfc01bc6a53a5a60fc6ec6f54)
+  FetchContent_MakeAvailable(mimalloc)
+  target_link_libraries(pbgz PRIVATE mimalloc-static)
+endif()
+
+include(GNUInstallDirs)
+install(TARGETS pbgz RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT pbgz)
+install(FILES README.md LICENSE DESTINATION ${CMAKE_INSTALL_DOCDIR} COMPONENT pbgz)
+install(DIRECTORY docs/ DESTINATION ${CMAKE_INSTALL_DOCDIR}/docs COMPONENT pbgz)

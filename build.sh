@@ -60,6 +60,14 @@ esac
 
 cmake --build "$BUILD_DIR" -j "$JOBS"
 
+if [ "${PBGZ_INSTALL:-OFF}" = "ON" ]; then
+  if [ -n "${PREFIX:-}" ]; then
+    cmake --install "$BUILD_DIR" --prefix "$PREFIX" --component pbgz
+  else
+    cmake --install "$BUILD_DIR" --component pbgz
+  fi
+fi
+
 echo
 echo "Built: $ROOT/$BUILD_DIR/pbgz"
 "$ROOT/$BUILD_DIR/pbgz" --version
