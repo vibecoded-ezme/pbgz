@@ -1,0 +1,2 @@
+#pragma once
+#define PBGZ_VERSION "@PROJECT_VERSION@"
