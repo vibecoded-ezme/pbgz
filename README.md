@@ -87,6 +87,8 @@ sources into its build directory at configure time; they are not committed.
   cross-builds, PGO, mimalloc, Termux.
 - [Technical notes](docs/technical.md): format details, decompression
   behavior, musl allocator, I/O and safety guarantees.
+- [Benchmarks](docs/benchmarks.md): compression ratio and speed against
+  libdeflate-gzip, pigz, tigz, and bgzip.
 
 ## License
 
