@@ -42,7 +42,7 @@ pbgz [options] [files]
 -f, --force     Overwrite output files
 -T, --threads N Worker threads, 0..64, 0 = all cores (default 1)
 -b, --block-size N
-                Decompression chunk size in KiB (default 4096, max 16384)
+                Decompression chunk size in KiB (default 1024, max 16384)
 -M, --max-output-size N
                 Maximum decompressed bytes (0 = unlimited)
     --no-sync   Skip fsync of the output and its directory (faster, less durable)

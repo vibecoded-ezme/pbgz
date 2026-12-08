@@ -41,7 +41,7 @@ struct Options
     bool version{ false };
     int level{ 6 };
     size_t threads{ 1 };
-    size_t blockKiB{ 4096 };
+    size_t blockKiB{ 1024 };
     size_t maxOutputSize{ 0 };
     std::vector<std::string> files;
 };
@@ -142,7 +142,7 @@ print_help()
         "  -k, --keep          Keep input files\n"
         "  -f, --force         Overwrite output files\n"
         "  -T, --threads N     Worker threads, 0..64, 0 = all cores (default 1)\n"
-        "  -b, --block-size N  Decompression chunk size in KiB (default 4096, max 16384)\n"
+        "  -b, --block-size N  Decompression chunk size in KiB (default 1024, max 16384)\n"
         "  -M, --max-output-size N  Maximum decompressed bytes (0 = unlimited)\n"
         "      --no-sync       Skip fsync of the output and its directory (faster, less durable)\n"
         "  -h, --help          Print this help and quit\n"
