@@ -240,7 +240,7 @@ class ParallelBgzfCompressor
 {
 public:
     explicit
-    ParallelBgzfCompressor(size_t threads = 1, int level = 6) :
+    ParallelBgzfCompressor(size_t threads = 0, int level = 6) :
         m_nThreads(std::min<size_t>(MAX_THREADS,
             threads == 0 ? std::max(1U, std::thread::hardware_concurrency()) : threads)),
         m_level(level)

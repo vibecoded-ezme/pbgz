@@ -40,7 +40,7 @@ struct Options
     bool help{ false };
     bool version{ false };
     int level{ 6 };
-    size_t threads{ 1 };
+    size_t threads{ 0 };
     size_t blockKiB{ 1024 };
     bool blockSizeSet{ false };
     size_t maxOutputSize{ 0 };
@@ -142,7 +142,7 @@ print_help()
         "  -c, --stdout        Write to stdout and keep input files\n"
         "  -k, --keep          Keep input files\n"
         "  -f, --force         Overwrite output files\n"
-        "  -T, --threads N     Worker threads, 0..64, 0 = all cores (default 1)\n"
+        "  -T, --threads N     Worker threads, 0..64, 0 = all cores (default)\n"
         "  -b, --block-size N  Decompression chunk size in KiB (default 1024, auto 256 for BGZF, max 16384)\n"
         "  -M, --max-output-size N  Maximum decompressed bytes (0 = unlimited)\n"
         "      --no-sync       Skip fsync of the output and its directory (faster, less durable)\n"

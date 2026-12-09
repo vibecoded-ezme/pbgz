@@ -40,7 +40,7 @@ pbgz [options] [files]
 -c, --stdout    Write to stdout, keep input
 -k, --keep      Keep input files
 -f, --force     Overwrite output files
--T, --threads N Worker threads, 0..64, 0 = all cores (default 1)
+-T, --threads N Worker threads, 0..64, 0 = all cores (default)
 -b, --block-size N
                 Decompression chunk size in KiB (default 1024, auto 256 for BGZF, max 16384)
 -M, --max-output-size N
@@ -53,9 +53,9 @@ pbgz [options] [files]
 Examples:
 
 ```bash
-pbgz -T 12 -9 -k input.tar          # -> input.tar.gz (BGZF)
-pbgz -d -T 12 -c input.tar.gz > out.tar
-pbgz -T 0 -12 -c input.tar > input.tar.gz
+pbgz -9 -k input.tar                # -> input.tar.gz (BGZF), all cores
+pbgz -d -c input.tar.gz > out.tar   # decompress, all cores
+pbgz -T 1 -12 -c input.tar > in.gz  # force one thread, level 12
 ```
 
 With no file arguments pbgz reads stdin and writes stdout. Parallel

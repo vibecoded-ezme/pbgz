@@ -2,6 +2,8 @@
 
 ## Compression
 
+- Worker threads default to all available cores; `-T 1` forces single-threaded
+  operation, and `-T 0` is the explicit form of the default.
 - BGZF payload is 65280 bytes, leaving room for the 18-byte header, 8-byte
   footer, and the worst-case stored-block expansion inside the 64 KiB BGZF
   limit.

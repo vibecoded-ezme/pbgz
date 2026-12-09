@@ -4,6 +4,8 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cerrno>
+#include <cstring>
 #include <cstdio>
 #include <cstdlib>
 #include <limits>
@@ -26,6 +28,7 @@
 #endif
 
 #include <zlib.h>
+#include <libdeflate.h>
 #include "rapidgzip.hpp"
 #include <filereader/Standard.hpp>
 
@@ -47,7 +50,7 @@ copy_gzip_stream(gzFile gzip,
 
     std::vector<char> buffer;
     try {
-        buffer.resize(4U << 20);
+        buffer.resize(1U << 20);
     } catch (...) {
         gzclose(gzip);
         throw;
@@ -90,6 +93,249 @@ copy_gzip_stream(gzFile gzip,
         }
     }
     gzclose(gzip);
+}
+
+inline void
+copy_bgzf_libdeflate(int fd,
+                     FILE* output,
+                     const std::string& name,
+                     size_t maxOutputSize = 0)
+{
+    auto* decompressor = libdeflate_alloc_decompressor();
+    if (decompressor == nullptr) {
+        throw std::runtime_error("failed to allocate decompressor: " + name);
+    }
+
+    try {
+        unsigned char outbuf[65536];
+        size_t totalOutput = 0;
+
+        for (;;) {
+            unsigned char header[18];
+            size_t got = 0;
+            while (got < 18) {
+                ssize_t r = ::read(fd, header + got, 18 - got);
+                if (r < 0) {
+                    if (errno == EINTR) {
+                        continue;
+                    }
+                    throw std::runtime_error("failed to read input: " + name);
+                }
+                if (r == 0) {
+                    if (got == 0) {
+                        libdeflate_free_decompressor(decompressor);
+                        return;
+                    }
+                    throw std::runtime_error("input is not gzip/BGZF data: " + name);
+                }
+                got += static_cast<size_t>(r);
+            }
+
+            if (header[0] != 0x1f || header[1] != 0x8b || header[2] != 0x08
+                || header[3] != 0x04) {
+                throw std::runtime_error("input is not gzip/BGZF data: " + name);
+            }
+            const uint16_t xlen = static_cast<uint16_t>(header[10])
+                                  | (static_cast<uint16_t>(header[11]) << 8);
+            if (xlen < 6 || header[12] != 66 || header[13] != 67
+                || header[14] != 2 || header[15] != 0) {
+                throw std::runtime_error("input is not gzip/BGZF data: " + name);
+            }
+            const uint16_t bsize = static_cast<uint16_t>(header[16])
+                                   | (static_cast<uint16_t>(header[17]) << 8);
+            if (bsize < 18 + 8 - 1) {
+                throw std::runtime_error("input is not gzip/BGZF data: " + name);
+            }
+
+            const size_t blockSize = static_cast<size_t>(bsize) + 1;
+            if (blockSize > 65536) {
+                throw std::runtime_error("input is not gzip/BGZF data: " + name);
+            }
+
+            std::vector<unsigned char> block(blockSize);
+            std::memcpy(block.data(), header, 18);
+
+            size_t done = 18;
+            while (done < blockSize) {
+                ssize_t r = ::read(fd, block.data() + done, blockSize - done);
+                if (r < 0) {
+                    if (errno == EINTR) {
+                        continue;
+                    }
+                    throw std::runtime_error("failed to read input: " + name);
+                }
+                if (r == 0) {
+                    throw std::runtime_error("input is not gzip/BGZF data: " + name);
+                }
+                done += static_cast<size_t>(r);
+            }
+
+            size_t actualIn = 0;
+            size_t actualOut = 0;
+            const auto result = libdeflate_gzip_decompress_ex(
+                decompressor,
+                block.data(),
+                blockSize,
+                outbuf,
+                sizeof(outbuf),
+                &actualIn,
+                &actualOut);
+
+            if (result != LIBDEFLATE_SUCCESS) {
+                throw std::runtime_error("decompression failed: " + name);
+            }
+            if (actualIn != blockSize) {
+                throw std::runtime_error("input is not gzip/BGZF data: " + name);
+            }
+
+            if ((maxOutputSize != 0)
+                && ((totalOutput > maxOutputSize)
+                    || (actualOut > maxOutputSize - totalOutput))) {
+                throw std::runtime_error(
+                    "decompressed output exceeds the configured limit: " + name);
+            }
+            if (std::fwrite(outbuf, 1, actualOut, output) != actualOut) {
+                throw std::runtime_error("failed to write decompressed output");
+            }
+            totalOutput += actualOut;
+        }
+
+        libdeflate_free_decompressor(decompressor);
+    } catch (...) {
+        libdeflate_free_decompressor(decompressor);
+        throw;
+    }
+}
+
+inline void
+copy_gzip_libdeflate(int fd,
+                     FILE* output,
+                     const std::string& name,
+                     size_t maxOutputSize = 0)
+{
+    const off_t fileSize = lseek(fd, 0, SEEK_END);
+    if (fileSize < 0) {
+        throw std::runtime_error("failed to read input: " + name);
+    }
+    (void)lseek(fd, 0, SEEK_SET);
+
+    if (fileSize < 20) {
+        throw std::runtime_error("input is not gzip/BGZF data: " + name);
+    }
+
+    std::vector<unsigned char> compressed(fileSize);
+    size_t readDone = 0;
+    while (readDone < static_cast<size_t>(fileSize)) {
+        ssize_t r = ::read(fd, compressed.data() + readDone,
+                           static_cast<size_t>(fileSize) - readDone);
+        if (r < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            throw std::runtime_error("failed to read input: " + name);
+        }
+        if (r == 0) {
+            throw std::runtime_error("failed to read input: " + name);
+        }
+        readDone += static_cast<size_t>(r);
+    }
+
+    if (compressed[0] != 0x1f || compressed[1] != 0x8b) {
+        throw std::runtime_error("input is not gzip/BGZF data: " + name);
+    }
+
+    auto* decompressor = libdeflate_alloc_decompressor();
+    if (decompressor == nullptr) {
+        throw std::runtime_error("failed to allocate decompressor: " + name);
+    }
+
+    try {
+        const unsigned char* inPtr = compressed.data();
+        size_t inRemaining = compressed.size();
+
+        size_t uncompressedSize =
+            static_cast<size_t>(compressed[compressed.size() - 4])
+            | (static_cast<size_t>(compressed[compressed.size() - 3]) << 8)
+            | (static_cast<size_t>(compressed[compressed.size() - 2]) << 16)
+            | (static_cast<size_t>(compressed[compressed.size() - 1]) << 24);
+        if (uncompressedSize == 0) {
+            uncompressedSize = 1;
+        }
+
+        size_t maxUncompressedSize = uncompressedSize;
+        if (compressed.size() <= PTRDIFF_MAX / 1032) {
+            maxUncompressedSize = compressed.size() * 1032;
+        } else {
+            maxUncompressedSize = PTRDIFF_MAX;
+        }
+        if (uncompressedSize > maxUncompressedSize) {
+            uncompressedSize = maxUncompressedSize;
+        }
+
+        std::vector<unsigned char> outbuf;
+        size_t totalOutput = 0;
+
+        while (inRemaining != 0) {
+            if (outbuf.empty()) {
+                outbuf.resize(uncompressedSize);
+            }
+
+            size_t actualIn = 0;
+            size_t actualOut = 0;
+            const auto result = libdeflate_gzip_decompress_ex(
+                decompressor,
+                inPtr,
+                inRemaining,
+                outbuf.data(),
+                outbuf.size(),
+                &actualIn,
+                &actualOut);
+
+            if (result == LIBDEFLATE_INSUFFICIENT_SPACE) {
+                if (outbuf.size() >= maxUncompressedSize) {
+                    throw std::runtime_error(
+                        "decompressed output exceeds the configured limit: " + name);
+                }
+                size_t nextSize = outbuf.size() * 2;
+                if (nextSize > maxUncompressedSize) {
+                    nextSize = maxUncompressedSize;
+                }
+                if (nextSize <= outbuf.size()) {
+                    throw std::runtime_error(
+                        "decompressed output exceeds the configured limit: " + name);
+                }
+                outbuf.resize(nextSize);
+                continue;
+            }
+
+            if (result != LIBDEFLATE_SUCCESS) {
+                throw std::runtime_error("decompression failed: " + name);
+            }
+            if (actualIn == 0 || actualIn > inRemaining
+                || actualOut > outbuf.size()) {
+                throw std::runtime_error("decompression failed: " + name);
+            }
+
+            if ((maxOutputSize != 0)
+                && ((totalOutput > maxOutputSize)
+                    || (actualOut > maxOutputSize - totalOutput))) {
+                throw std::runtime_error(
+                    "decompressed output exceeds the configured limit: " + name);
+            }
+            if (std::fwrite(outbuf.data(), 1, actualOut, output) != actualOut) {
+                throw std::runtime_error("failed to write decompressed output");
+            }
+            totalOutput += actualOut;
+
+            inPtr += actualIn;
+            inRemaining -= actualIn;
+        }
+
+        libdeflate_free_decompressor(decompressor);
+    } catch (...) {
+        libdeflate_free_decompressor(decompressor);
+        throw;
+    }
 }
 
 inline bool
@@ -138,7 +384,7 @@ class Decompressor
 {
 public:
     explicit
-    Decompressor(size_t threads = 1,
+    Decompressor(size_t threads = 0,
                  size_t chunkSize = 1U << 20,
                  size_t maxOutputSize = 0,
                  bool sync = true,
@@ -268,17 +514,24 @@ public:
         auto output = open_output_secure(outputPath, force, m_sync);
         FILE* file = output_stream(output);
         try {
-            const int duplicate = PBGZ_DUP(input.fd());
-            if (duplicate < 0) {
-                throw std::runtime_error("cannot duplicate input descriptor");
-            }
-            gzFile gzip = gzdopen(duplicate, "rb");
-            if (gzip == nullptr) {
-                PBGZ_CLOSE_FD(duplicate);
-                throw std::runtime_error("cannot open input: " + inputPath);
-            }
+            if (isBgzf) {
+                detail::copy_bgzf_libdeflate(input.fd(), file, inputPath, m_maxOutputSize);
+            } else if (result.snapshot.valid
+                       && result.snapshot.size <= (256ULL << 20)) {
+                detail::copy_gzip_libdeflate(input.fd(), file, inputPath, m_maxOutputSize);
+            } else {
+                const int duplicate = PBGZ_DUP(input.fd());
+                if (duplicate < 0) {
+                    throw std::runtime_error("cannot duplicate input descriptor");
+                }
+                gzFile gzip = gzdopen(duplicate, "rb");
+                if (gzip == nullptr) {
+                    PBGZ_CLOSE_FD(duplicate);
+                    throw std::runtime_error("cannot open input: " + inputPath);
+                }
 
-            detail::copy_gzip_stream(gzip, file, inputPath, m_maxOutputSize);
+                detail::copy_gzip_stream(gzip, file, inputPath, m_maxOutputSize);
+            }
             finish_output(file, output);
             result.unchanged = !file_snapshot_changed(input.fd(), result.snapshot);
             input.reset();
