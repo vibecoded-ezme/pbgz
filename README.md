@@ -2,10 +2,10 @@
 
 Parallel BGZF compression and decompression.
 
-- **Compression:** BGZF blocks (64 KiB uncompressed payload) compressed with
-  libdeflate. Levels `-0` … `-12` map directly to libdeflate levels.
-- **Decompression:** rapidgzip with zlib-ng. On x86-64, ISA-L is used when
-  available; other architectures use zlib-ng only.
+- **Compression:** [BGZF](https://en.wikipedia.org/wiki/BGZF) blocks (64 KiB uncompressed payload) compressed with
+  [libdeflate](https://github.com/ebiggers/libdeflate). Levels `-0` … `-12` map directly to libdeflate levels.
+- **Decompression:** [rapidgzip](https://github.com/mxmlnkn/rapidgzip) with [zlib-ng](https://github.com/zlib-ng/zlib-ng).
+  On x86-64, [ISA-L](https://github.com/intel/isa-l) is used when available; other architectures use zlib-ng only.
 - **Output:** standard BGZF/gzip, readable by `bgzip`, `rapidgzip`, `gzip`,
   samtools, etc.
 
