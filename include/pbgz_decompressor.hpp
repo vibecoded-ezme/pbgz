@@ -92,6 +92,45 @@ copy_gzip_stream(gzFile gzip,
     gzclose(gzip);
 }
 
+inline bool
+is_bgzf(int fd)
+{
+    uint8_t header[18];
+#if defined(_WIN32)
+    const long saved = _lseek(fd, 0, SEEK_CUR);
+    _lseek(fd, 0, SEEK_SET);
+    const int r = _read(fd, header, 18);
+    _lseek(fd, saved, SEEK_SET);
+#else
+    const off_t saved = ::lseek(fd, 0, SEEK_CUR);
+    ::lseek(fd, 0, SEEK_SET);
+    const ssize_t r = ::read(fd, header, 18);
+    ::lseek(fd, saved, SEEK_SET);
+#endif
+    if (r != 18) {
+        return false;
+    }
+    if (header[0] != 0x1f || header[1] != 0x8b || header[2] != 0x08
+        || header[3] != 0x04) {
+        return false;
+    }
+    const uint16_t xlen = static_cast<uint16_t>(header[10])
+                          | (static_cast<uint16_t>(header[11]) << 8);
+    if (xlen < 6) {
+        return false;
+    }
+    if (header[12] != 66 || header[13] != 67 || header[14] != 2
+        || header[15] != 0) {
+        return false;
+    }
+    const uint16_t bsize = static_cast<uint16_t>(header[16])
+                           | (static_cast<uint16_t>(header[17]) << 8);
+    if (bsize < 18 + 8 - 1) {
+        return false;
+    }
+    return true;
+}
+
 }  // namespace detail
 
 
@@ -102,12 +141,14 @@ public:
     Decompressor(size_t threads = 1,
                  size_t chunkSize = 1U << 20,
                  size_t maxOutputSize = 0,
-                 bool sync = true) :
+                 bool sync = true,
+                 bool chunkSizeExplicit = false) :
         m_threads(std::min<size_t>(64,
             threads == 0 ? std::max(1U, std::thread::hardware_concurrency()) : threads)),
         m_chunkSize(chunkSize),
         m_maxOutputSize(maxOutputSize),
-        m_sync(sync)
+        m_sync(sync),
+        m_chunkSizeExplicit(chunkSizeExplicit)
     {
     }
 
@@ -148,13 +189,22 @@ public:
         InputCheck result;
         result.snapshot = file_snapshot(input.fd());
 
+        const bool isBgzf = detail::is_bgzf(input.fd());
+
+        // BGZF decompresses better with smaller chunks; auto-select a smaller
+        // default for BGZF unless the user explicitly chose one.
+        size_t effectiveChunkSize = m_chunkSize;
+        if (!m_chunkSizeExplicit && isBgzf) {
+            effectiveChunkSize = 256U * 1024U;
+        }
+
         bool useParallel = m_threads > 1;
         if (useParallel) {
             const size_t fourMiB = 4U << 20;
             const size_t scaledThreshold =
-                (m_chunkSize > (std::numeric_limits<size_t>::max() / 4))
+                (effectiveChunkSize > (std::numeric_limits<size_t>::max() / 4))
                     ? std::numeric_limits<size_t>::max()
-                    : m_chunkSize * 4;
+                    : effectiveChunkSize * 4;
             const size_t threshold = std::max(fourMiB, scaledThreshold);
             if (result.snapshot.valid && (result.snapshot.size < threshold)) {
                 useParallel = false;
@@ -198,7 +248,7 @@ public:
                 rapidgzip::ParallelGzipReader<rapidgzip::ChunkData> reader(
                     std::make_unique<rapidgzip::StandardFileReader>(input.fd()),
                     m_threads,
-                    m_chunkSize);
+                    effectiveChunkSize);
                 reader.setKeepIndex(false);
                 reader.read(writeChunk);
                 if (!output.isStdout && m_sync) {
@@ -249,6 +299,7 @@ private:
     size_t m_chunkSize;
     size_t m_maxOutputSize;
     bool m_sync;
+    bool m_chunkSizeExplicit;
 };
 
 }  // namespace pbgz

@@ -11,10 +11,10 @@ absolute numbers as indicative; the relative behavior is the useful part.
 | Memory | 31 GiB |
 | OS | Arch Linux, kernel 7.3.7-zen1 |
 | Compiler | GCC 16.2.1 |
-| Corpus | Silesia tar, 211,957,760 bytes (202.1 MiB) |
+| Corpus | Silesia tar, 211,948,032 bytes (202.1 MiB) |
 | Storage | tmpfs (`/tmp`), so the timings exclude disk I/O |
 | Repetitions | one warm-up plus five measured runs; median reported |
-| Date | 2026-12-07 (tool comparison), 2026-12-08 (chunk size and large corpus) |
+| Date | 2026-12-09 |
 
 Tools and backends:
 
@@ -23,15 +23,18 @@ Tools and backends:
 | `libdeflate-gzip` | 1.27 | libdeflate 1.27 | libdeflate 1.27 |
 | `pigz` | 2.8 | zlib 1.4 | zlib 1.4 |
 | `tigz` | 0.5.1 | libdeflate 1.27 | rapidgzip 0.10.1 + zlib-ng 2.3.3 |
-| `pbgz` | 0.3.2 | libdeflate 1.27 | rapidgzip 0.16.2 + zlib-ng 2.3.3 |
-| `bgzip` | htslib 1.22 | libdeflate 1.27 | libdeflate 1.27 (BGZF), zlib 1.4 (gzip) |
+| `pbgz` | 0.3.3 | libdeflate 1.27 | rapidgzip 0.16.2 + zlib-ng 2.3.3 |
+| `bgzip` | htslib 1.25 | libdeflate 1.27 | libdeflate 1.27 (BGZF), zlib 1.4 (gzip) |
 
-`pbgz` was built in Release mode with mimalloc, LTO, and native tuning
-disabled. The earlier tool-comparison tables use an ISA-L-disabled build; the
+`pbgz` was built in Release mode with default options: ISA-L 2.32.1 enabled
+except where noted, mimalloc/LTO/native tuning off. The tool-comparison tables
+use an ISA-L-disabled build; the
 [large-corpus section](#large-corpus-scaling-and-isal) also measures an
 otherwise identical ISA-L-enabled build. `tigz` was built in Release mode
 without native tuning or LTO. The `bgzip` build statically links the same
-libdeflate 1.27 used by the other libdeflate tools.
+libdeflate 1.27 used by the other libdeflate tools. `libdeflate-gzip` was built
+from that same 1.27 source; the distribution's 1.26 binary is markedly slower at
+levels 9 and 12.
 
 ### Fairness notes
 
@@ -74,28 +77,28 @@ table. `pigz` has no level 12.
 
 | Level | libdeflate-gzip | pigz | tigz | pbgz |
 | ---: | ---: | ---: | ---: | ---: |
-| 1 | 2.884× / 270.8 | 2.743× / 123.9 | 2.837× / 263.3 | 2.792× / 291.6 |
-| 6 | 3.140× / 128.6 | 3.106× / 36.6 | 3.078× / 129.9 | 3.019× / 137.7 |
-| 9 | 3.177× / 66.2 | 3.132× / 15.0 | 3.111× / 67.9 | 3.048× / 74.0 |
-| 12 | 3.277× / 12.8 | — | 3.204× / 12.3 | 3.134× / 12.9 |
+| 1 | 2.883× / 270.1 | 2.743× / 125.0 | 2.837× / 258.5 | 2.792× / 291.8 |
+| 6 | 3.139× / 128.1 | 3.106× / 36.9 | 3.078× / 129.0 | 3.019× / 136.3 |
+| 9 | 3.177× / 65.4 | 3.132× / 15.2 | 3.111× / 61.4 | 3.048× / 76.0 |
+| 12 | 3.277× / 12.9 | — | 3.204× / 12.5 | 3.134× / 13.0 |
 
 ### Six threads
 
 | Level | pigz | tigz | pbgz |
 | ---: | ---: | ---: | ---: |
-| 1 | 2.746× / 678.1 | 2.837× / 905.9 | 2.792× / 1659.9 |
-| 6 | 3.106× / 210.5 | 3.078× / 479.1 | 3.019× / 739.9 |
-| 9 | 3.132× / 87.5 | 3.111× / 260.1 | 3.048× / 408.1 |
-| 12 | — | 3.204× / 54.8 | 3.134× / 71.9 |
+| 1 | 2.746× / 688.3 | 2.837× / 909.0 | 2.792× / 1689.9 |
+| 6 | 3.106× / 211.7 | 3.078× / 479.4 | 3.019× / 762.4 |
+| 9 | 3.132× / 88.1 | 3.111× / 231.1 | 3.048× / 416.6 |
+| 12 | — | 3.204× / 55.8 | 3.134× / 72.8 |
 
 ### Twelve threads
 
 | Level | pigz | tigz | pbgz |
 | ---: | ---: | ---: | ---: |
-| 1 | 2.746× / 868.3 | 2.837× / 1212.7 | 2.792× / 1993.1 |
-| 6 | 3.106× / 312.9 | 3.078× / 627.2 | 3.019× / 845.3 |
-| 9 | 3.132× / 140.4 | 3.111× / 346.0 | 3.048× / 469.8 |
-| 12 | — | 3.204× / 73.7 | 3.134× / 89.9 |
+| 1 | 2.746× / 870.6 | 2.837× / 1232.8 | 2.792× / 2043.1 |
+| 6 | 3.106× / 320.3 | 3.078× / 605.3 | 3.019× / 858.1 |
+| 9 | 3.132× / 142.8 | 3.111× / 289.0 | 3.048× / 480.5 |
+| 12 | — | 3.204× / 75.9 | 3.134× / 91.5 |
 
 The ratio ceiling is the single-stream libdeflate output: 3.277× at level 12.
 Independent blocks cost ratio because each block restarts the deflate state.
@@ -103,53 +106,69 @@ At level 12 that is 3.204× for tigz's larger chunks and 3.134× for pbgz's
 64 KiB BGZF blocks, about 2.2% and 4.4% below the single-stream result.
 
 pbgz has the best parallel compression scaling here. At level 6 and 12 threads
-it reaches 845 MB/s, against 627 MB/s for tigz and 313 MB/s for pigz. At level
-12, among the plain-gzip tools, pbgz reaches 89.9 MB/s and tigz 73.7 MB/s. With
-one thread pbgz is close to `libdeflate-gzip` at level 12 (12.9 vs 12.8 MB/s).
+it reaches 858 MB/s, against 605 MB/s for tigz and 320 MB/s for pigz. At level
+12, among the plain-gzip tools, pbgz reaches 91.5 MB/s and tigz 75.9 MB/s. With
+one thread pbgz is level with `libdeflate-gzip` at level 12 (13.0 vs 12.9 MB/s).
 
 ## Decompression
 
-These measurements use the same two inputs for every decompressor, rather than
+These measurements use the same three inputs for every decompressor, rather than
 each tool's own output:
 
-- BGZF: pbgz level 6, 70,211,041 bytes.
-- gzip: tigz level 6, 68,852,785 bytes.
+- BGZF: pbgz level 6, 70,212,781 bytes.
+- gzip: libdeflate-gzip level 6, 67,511,246 bytes.
+- Independent-block gzip: `pigz -6 -i`, 69,610,749 bytes.
 
-Both decompress to the same 211,957,760-byte corpus. `libdeflate-gzip` and
+All three decompress to the same 211,948,032-byte corpus. `libdeflate-gzip` and
 pigz decompress single-threaded; their 6- and 12-thread entries are not
-applicable. pigz does not parallelize decompression.
+applicable. pigz does not parallelize decompression. pbgz detects BGZF and uses
+a 256 KiB chunk for it, versus 1 MiB for generic gzip. The pbgz rows use the
+ISA-L-disabled build, matching the other tool comparisons.
 
 ### BGZF input
 
 | Decompressor | 1 thread | 6 threads | 12 threads |
 | --- | ---: | ---: | ---: |
-| libdeflate-gzip | 953.8 | — | — |
-| pigz | 347.4 | — | — |
-| tigz | 760.0 | 2671.0 | 3771.4 |
-| pbgz | 771.2 | 2489.9 | 3009.8 |
-| pbgz, `-b 128` | — | — | 3594.3 |
-| bgzip | 992.0 | 4957.8 | 5981.1 |
+| libdeflate-gzip | 940.4 | — | — |
+| pigz | 435.5 | — | — |
+| tigz | 890.8 | 1998.5 | 2505.9 |
+| pbgz | 773.1 | 2581.7 | 3512.9 |
+| bgzip | 1018.9 | 5255.2 | 5892.7 |
 
 ### gzip input
 
 | Decompressor | 1 thread | 6 threads | 12 threads |
 | --- | ---: | ---: | ---: |
-| libdeflate-gzip | 1016.2 | — | — |
-| pigz | 401.3 | — | — |
-| tigz | 797.5 | 693.5 | 860.1 |
-| pbgz | 804.6 | 1531.8 | 1777.2 |
-| pbgz, `-b 128` | — | — | 1136.0 |
-| bgzip | 445.5 | 443.5 | 442.2 |
+| libdeflate-gzip | 1003.4 | — | — |
+| pigz | 453.5 | — | — |
+| tigz | 1007.5 | 697.6 | 908.9 |
+| pbgz | 835.8 | 1257.6 | 1635.1 |
+| bgzip | 447.2 | 447.4 | 448.1 |
 
-On BGZF at 6 and 12 threads, bgzip is the fastest decompressor, followed by tigz
-and then pbgz. The pbgz rows above were measured with the historical 4 MiB
-default chunk; with the current 1 MiB default pbgz lands near the `-b 128`
-entry. See [decompression chunk size](#decompression-chunk-size). On plain
-gzip, pbgz's newer rapidgzip is substantially faster than tigz's pinned 0.10.1
-(1777 vs 860 MB/s at 12 threads), while a 128 KiB chunk is a disadvantage
-(1136 MB/s). tigz does not benefit from more threads on plain gzip; its
-6-thread result was slower than one thread. bgzip does not parallelize plain
-gzip and stays near 445 MB/s.
+### Independent-block gzip input
+
+| Decompressor | 1 thread | 6 threads | 12 threads |
+| --- | ---: | ---: | ---: |
+| libdeflate-gzip | 995.6 | — | — |
+| pigz | 432.2 | — | — |
+| tigz | 978.3 | 809.4 | 1079.3 |
+| pbgz | 825.4 | 1704.1 | 2203.8 |
+| bgzip | 446.8 | 439.4 | 439.8 |
+
+On BGZF at 6 and 12 threads, bgzip is the fastest decompressor. pbgz is second
+(2582 and 3513 MB/s), ahead of tigz (1999 and 2506); at one thread tigz is
+somewhat faster (891 vs 773). On plain gzip, pbgz's newer rapidgzip is clearly
+faster than tigz's pinned 0.10.1 at multiple threads (1635 vs 909 MB/s at 12
+threads), while tigz is ahead single-threaded (1008 vs 836). bgzip does not
+parallelize plain gzip and stays near 447 MB/s.
+
+`pigz -i` writes independent deflate blocks, which helps every parallel decoder:
+pbgz rises from 1635 to 2204 MB/s at 12 threads and tigz from 909 to 1079,
+because parallel workers can start at more block boundaries instead of
+reconstructing the bitstream ahead of their chunk. pbgz's BGZF path is still
+faster than its `pigz -i` path (3513 vs 2204), since 64 KiB BGZF blocks give
+rapidgzip finer-grained work. bgzip ignores the independence and remains
+single-threaded on generic gzip.
 
 ## bgzip vs pbgz
 
@@ -162,25 +181,23 @@ that maps to libdeflate 9.
 
 | libdeflate level | pbgz level | bgzip level | pbgz 1T | bgzip 1T | pbgz 6T | bgzip 6T | pbgz 12T | bgzip 12T |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 | 1 | 1 | 291.6 | 284.7 | 1659.9 | 1486.7 | 1993.1 | 1806.5 |
-| 6 | 6 | 5 | 137.7 | 134.8 | 739.9 | 705.7 | 845.3 | 783.4 |
-| 12 | 12 | 9 | 12.9 | 12.9 | 71.9 | 71.0 | 89.9 | 88.6 |
+| 1 | 1 | 1 | 294.2 | 278.7 | 1652.4 | 1458.1 | 1987.5 | 1660.6 |
+| 6 | 6 | 5 | 136.2 | 135.3 | 737.0 | 693.4 | 836.7 | 802.4 |
+| 12 | 12 | 9 | 13.1 | 13.1 | 71.2 | 71.4 | 88.5 | 89.1 |
 
-Compression speed is nearly identical; pbgz is consistently a little ahead.
+Compression speed is nearly identical; pbgz is slightly ahead at levels 1 and
+6, and level 12 is a tie.
 
 On the shared BGZF input from the table above:
 
-| Threads | pbgz (4 MiB) | bgzip |
+| Threads | pbgz | bgzip |
 | ---: | ---: | ---: |
-| 1 | 771.2 | 992.0 |
-| 6 | 2489.9 | 4957.8 |
-| 12 | 3009.8 | 5981.1 |
+| 1 | 768.1 | 1022.9 |
+| 6 | 2529.9 | 5320.8 |
+| 12 | 3520.1 | 5939.2 |
 
-pbgz was measured with the historical 4 MiB default; the current 1 MiB default
-raises its BGZF decompression rate to roughly the `-b 128` value in the table
-above. bgzip's decompressor is about 1.3× faster at one thread and about 2×
-faster at 6 and 12 threads with that older default. pbgz is the faster
-compressor, bgzip the faster BGZF decompressor.
+bgzip's decompressor is about 1.3× faster at one thread, 2.1× at six, and 1.7×
+at twelve. pbgz is the faster compressor, bgzip the faster BGZF decompressor.
 
 ## Decompression chunk size
 
@@ -208,10 +225,10 @@ single-stream gzip (`libdeflate-gzip`). Median of five runs, output to
 BGZF prefers small chunks: more, smaller chunks give rapidgzip finer-grained
 work and keep the parallel threshold low. Generic gzip prefers 1–4 MiB because
 its chunks follow deflate-block boundaries, where very small chunks add
-overhead. 1 MiB is the best single default: at 12 threads it is within 5% of
-the BGZF optimum and at the gzip optimum, and it improves both formats over the
-old 4 MiB default at 12 threads (BGZF 2524 vs 1669 MB/s, gzip 1612 vs
-1423 MB/s).
+overhead. pbgz therefore uses two defaults: 256 KiB when it detects BGZF and
+1 MiB otherwise. `-b` overrides both. This is within 5% of the BGZF optimum and
+at the gzip optimum; the old single 4 MiB default was well off both (BGZF 1669,
+gzip 1423 MB/s at 12 threads).
 
 ## Large-corpus scaling and ISA-L
 
@@ -222,12 +239,12 @@ pbgz behaves as the input grows and what ISA-L adds. Inputs:
 - Random data, 256 MiB and 1 GiB.
 - The 12 individual Silesia corpus files.
 
-Everything is BGZF at level 6, decompressed with the default 1 MiB chunk. Two
-otherwise identical builds were used: ISA-L 2.32.1 enabled and disabled. Each
-process writes to `/dev/null`; wall time and CPU time come from `wait4`, peak
-RSS from `ru_maxrss`, and CPU utilisation is `(user + sys) / wall`. One warm-up
-plus five measured runs; medians are shown. All outputs were verified against
-SHA-256.
+Everything is BGZF at level 6, decompressed with the default chunk (auto
+256 KiB for BGZF). Two otherwise identical builds were used: ISA-L 2.32.1
+enabled and disabled. Each process writes to `/dev/null`; wall time and CPU
+time come from `wait4`, peak RSS from `ru_maxrss`, and CPU utilisation is
+`(user + sys) / wall`. One warm-up plus five measured runs; medians are shown.
+All outputs were verified against SHA-256.
 
 ### Twelve threads
 
@@ -235,14 +252,14 @@ RSS and CPU are for the ISA-L build.
 
 | Input | Uncompressed | Time | ISA-L MB/s | RSS | CPU | no ISA-L MB/s | Speedup |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1× `silesia.tar` | 202.1 MiB | 0.050 s | 4216 | 81.1 MiB | 866% | 3382 | 1.25× |
-| 2× | 404.3 MiB | 0.093 s | 4560 | 85.7 MiB | 924% | 3705 | 1.23× |
-| 4× | 808.5 MiB | 0.173 s | 4911 | 91.4 MiB | 992% | 3937 | 1.25× |
-| 8× | 1617.0 MiB | 0.338 s | 5012 | 97.0 MiB | 996% | 4071 | 1.23× |
-| 16× | 3234.1 MiB | 0.659 s | 5146 | 95.1 MiB | 1012% | 4142 | 1.24× |
-| 24× | 4851.1 MiB | 0.992 s | 5129 | 101.1 MiB | 1007% | 4155 | 1.23× |
-| random 256 MiB | 256.0 MiB | 0.040 s | 6699 | 35.4 MiB | 821% | 6521 | 1.03× |
-| random 1 GiB | 1024.0 MiB | 0.124 s | 8675 | 39.7 MiB | 829% | 8065 | 1.08× |
+| 1× `silesia.tar` | 202.1 MiB | 0.048 s | 4372 | 38.2 MiB | 901% | 3387 | 1.29× |
+| 2× | 404.3 MiB | 0.090 s | 4702 | 40.5 MiB | 945% | 3768 | 1.25× |
+| 4× | 808.5 MiB | 0.185 s | 4574 | 42.8 MiB | 900% | 3748 | 1.22× |
+| 8× | 1617.0 MiB | 0.343 s | 4942 | 43.1 MiB | 958% | 3938 | 1.25× |
+| 16× | 3234.1 MiB | 0.679 s | 4995 | 44.3 MiB | 955% | 3976 | 1.26× |
+| 24× | 4851.1 MiB | 1.007 s | 5052 | 46.0 MiB | 954% | 3991 | 1.27× |
+| random 256 MiB | 256.0 MiB | 0.028 s | 9568 | 21.8 MiB | 723% | 7660 | 1.25× |
+| random 1 GiB | 1024.0 MiB | 0.095 s | 11350 | 23.2 MiB | 740% | 9536 | 1.19× |
 
 ### Thread scaling
 
@@ -250,14 +267,14 @@ ISA-L build. CPU utilisation is in parentheses.
 
 | Input | Size | 1T MB/s | 1T RSS | 6T MB/s | 6T RSS | 12T MB/s | 12T RSS |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1× `silesia.tar` | 202.1 MiB | 779 (99%) | 14.8 MiB | 3155 (498%) | 54.5 MiB | 4216 (866%) | 81.1 MiB |
-| 2× | 404.3 MiB | 771 (98%) | 14.9 MiB | 3472 (529%) | 54.4 MiB | 4560 (924%) | 85.7 MiB |
-| 4× | 808.5 MiB | 786 (99%) | 14.8 MiB | 3588 (551%) | 58.2 MiB | 4911 (992%) | 91.4 MiB |
-| 8× | 1617.0 MiB | 783 (99%) | 14.8 MiB | 3709 (561%) | 61.1 MiB | 5012 (996%) | 97.0 MiB |
-| 16× | 3234.1 MiB | 785 (99%) | 14.8 MiB | 3826 (564%) | 60.2 MiB | 5146 (1012%) | 95.1 MiB |
-| 24× | 4851.1 MiB | 788 (99%) | 14.8 MiB | 3855 (567%) | 62.3 MiB | 5129 (1007%) | 101.1 MiB |
-| random 256 MiB | 256.0 MiB | 5490 (98%) | 14.8 MiB | 6508 (478%) | 17.1 MiB | 6699 (821%) | 35.4 MiB |
-| random 1 GiB | 1024.0 MiB | 6426 (99%) | 14.8 MiB | 8713 (493%) | 17.6 MiB | 8675 (829%) | 39.7 MiB |
+| 1× `silesia.tar` | 202.1 MiB | 775 (99%) | 14.8 MiB | 3165 (522%) | 24.9 MiB | 4372 (901%) | 38.2 MiB |
+| 2× | 404.3 MiB | 773 (98%) | 14.8 MiB | 3273 (528%) | 24.7 MiB | 4702 (945%) | 40.5 MiB |
+| 4× | 808.5 MiB | 784 (99%) | 14.8 MiB | 3511 (537%) | 26.1 MiB | 4574 (900%) | 42.8 MiB |
+| 8× | 1617.0 MiB | 784 (99%) | 14.8 MiB | 3535 (546%) | 26.1 MiB | 4942 (958%) | 43.1 MiB |
+| 16× | 3234.1 MiB | 792 (99%) | 14.8 MiB | 3688 (550%) | 27.7 MiB | 4995 (955%) | 44.3 MiB |
+| 24× | 4851.1 MiB | 794 (99%) | 14.8 MiB | 3757 (552%) | 28.0 MiB | 5052 (954%) | 46.0 MiB |
+| random 256 MiB | 256.0 MiB | 6112 (99%) | 14.8 MiB | 7963 (485%) | 11.2 MiB | 9568 (723%) | 21.8 MiB |
+| random 1 GiB | 1024.0 MiB | 6642 (99%) | 14.8 MiB | 9531 (506%) | 12.3 MiB | 11350 (740%) | 23.2 MiB |
 
 ### Individual files
 
@@ -266,35 +283,36 @@ times, not an average of the per-file rates.
 
 | File | Size | 1T MB/s | 6T MB/s | 12T MB/s | 12T RSS | 12T CPU |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| dickens | 9.7 MiB | 525 | 527 | 517 | 14.8 MiB | 98% |
-| mozilla | 48.8 MiB | 644 | 2433 | 2453 | 41.4 MiB | 692% |
-| mr | 9.5 MiB | 598 | 601 | 597 | 14.9 MiB | 97% |
-| nci | 32.0 MiB | 1606 | 1568 | 1582 | 14.8 MiB | 98% |
-| ooffice | 5.9 MiB | 388 | 395 | 398 | 14.8 MiB | 97% |
-| osdb | 9.6 MiB | 591 | 1279 | 1535 | 18.1 MiB | 399% |
-| reymont | 6.3 MiB | 603 | 610 | 633 | 14.8 MiB | 96% |
-| samba | 20.6 MiB | 841 | 1957 | 2052 | 27.9 MiB | 535% |
-| sao | 6.9 MiB | 387 | 1005 | 1208 | 16.1 MiB | 534% |
-| webster | 39.5 MiB | 739 | 2533 | 2411 | 46.1 MiB | 582% |
-| xml | 5.1 MiB | 733 | 833 | 820 | 14.9 MiB | 93% |
-| x-ray | 8.1 MiB | 360 | 1190 | 1274 | 17.4 MiB | 524% |
-| aggregate | 202.1 MiB | 680 | 1318 | 1342 | — | — |
+| dickens | 9.7 MiB | 528 | 550 | 546 | 14.7 MiB | 97% |
+| mozilla | 48.8 MiB | 642 | 2454 | 2582 | 21.4 MiB | 784% |
+| mr | 9.5 MiB | 633 | 620 | 637 | 14.8 MiB | 98% |
+| nci | 32.0 MiB | 1601 | 1647 | 1713 | 14.8 MiB | 99% |
+| ooffice | 5.9 MiB | 406 | 412 | 416 | 14.8 MiB | 99% |
+| osdb | 9.6 MiB | 617 | 1797 | 1759 | 17.7 MiB | 506% |
+| reymont | 6.3 MiB | 652 | 651 | 670 | 14.8 MiB | 98% |
+| samba | 20.6 MiB | 848 | 2498 | 2258 | 23.4 MiB | 633% |
+| sao | 6.9 MiB | 410 | 1264 | 1243 | 14.9 MiB | 545% |
+| webster | 39.5 MiB | 743 | 2973 | 3268 | 22.8 MiB | 786% |
+| xml | 5.1 MiB | 885 | 936 | 997 | 14.8 MiB | 99% |
+| x-ray | 8.1 MiB | 370 | 1387 | 1515 | 15.1 MiB | 656% |
+| aggregate | 202.1 MiB | 694 | 1444 | 1480 | — | — |
 
-Concatenated throughput rises from 4.2 GB/s at 1× to about 5.1 GB/s from 8×
-onward; one thread stays flat near 780 MB/s and six threads approach 3.9 GB/s.
-The fixed per-file startup and the final partial chunk are amortized as the
-input grows.
+Concatenated throughput rises from 4.4 GB/s at 1× to about 5 GB/s by 8× and
+5.1 GB/s at 24×; one thread stays flat near 780 MB/s and six threads reach
+3.8 GB/s. The fixed per-file startup and the final partial chunk are amortized
+as the input grows.
 
-CPU utilisation tracks the thread count: about 99% at one thread, 500–570% at
-six, and 870–1010% at twelve. The 12-thread result is below the 1200% ceiling
-because of memory bandwidth and SMT. Peak RSS stays small: 14.8 MiB at one
-thread, 54–62 MiB at six, and 81–101 MiB at twelve across the whole 202 MiB to
-4.7 GiB range. Random data needs less at twelve threads (35–40 MiB).
+On Silesia data, CPU utilisation tracks the thread count: about 99% at one
+thread, 520–560% at six, and 900–970% at twelve. The 12-thread result is below
+the 1200% ceiling because of memory bandwidth and SMT. Peak RSS stays small:
+14.8 MiB at one thread, 25–28 MiB at six, and 38–46 MiB at twelve across the
+whole 202 MiB to 4.7 GiB range. Random data uses 485–510% at six and 720–740%
+at twelve, and needs less memory (22–23 MiB at twelve).
 
-ISA-L adds 23–25% on compressible Silesia data and only 3–8% on random stored
+ISA-L adds 22–29% on compressible Silesia data and 19–25% on random stored
 blocks; it is the maximum-performance configuration. The individual files
-aggregate 680 / 1318 / 1342 MB/s at 1/6/12 threads, with twelve threads only 2%
-ahead of six. Files whose compressed size is below `max(4 MiB, 4 × chunk)`
+aggregate 694 / 1444 / 1480 MB/s at 1/6/12 threads, with twelve threads only
+2.5% ahead of six. Files whose compressed size is below `max(4 MiB, 4 × chunk)`
 (4 MiB here) stay single-threaded: dickens, mr, nci, ooffice, reymont, and xml.
 Small-file and per-file overhead dominate, so many small BGZF files are much
 harder to parallelize than one large file.
@@ -306,11 +324,10 @@ harder to parallelize than one large file.
 - pbgz is the fastest parallel compressor in this set at every tested level,
   and is at least as fast as `libdeflate-gzip` at one thread (with a lower
   ratio because of its BGZF blocks).
-- bgzip is the fastest BGZF decompressor. pbgz's smaller decompression chunk
-  closes most of the gap to tigz, and its newer rapidgzip is clearly faster on
-  plain gzip.
+- bgzip is the fastest BGZF decompressor. pbgz is second at multiple threads,
+  ahead of tigz, and its newer rapidgzip is clearly faster on plain gzip.
 - With ISA-L, pbgz reaches about 5.1 GB/s on large BGZF inputs at 12 threads
-  with peak RSS around 100 MiB; throughput saturates once the input exceeds
+  with peak RSS around 46 MiB; throughput saturates once the input exceeds
   roughly 1.6 GiB.
 - Stock-zlib pigz is the slowest option in both directions and is included only
   as a familiar reference.

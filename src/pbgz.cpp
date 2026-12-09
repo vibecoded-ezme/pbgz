@@ -42,6 +42,7 @@ struct Options
     int level{ 6 };
     size_t threads{ 1 };
     size_t blockKiB{ 1024 };
+    bool blockSizeSet{ false };
     size_t maxOutputSize{ 0 };
     std::vector<std::string> files;
 };
@@ -142,7 +143,7 @@ print_help()
         "  -k, --keep          Keep input files\n"
         "  -f, --force         Overwrite output files\n"
         "  -T, --threads N     Worker threads, 0..64, 0 = all cores (default 1)\n"
-        "  -b, --block-size N  Decompression chunk size in KiB (default 1024, max 16384)\n"
+        "  -b, --block-size N  Decompression chunk size in KiB (default 1024, auto 256 for BGZF, max 16384)\n"
         "  -M, --max-output-size N  Maximum decompressed bytes (0 = unlimited)\n"
         "      --no-sync       Skip fsync of the output and its directory (faster, less durable)\n"
         "  -h, --help          Print this help and quit\n"
@@ -252,6 +253,7 @@ parse_options(int argc, char** argv, Options& options, std::string& error)
                     options.threads = parsed;
                 } else if (name == "block-size") {
                     options.blockKiB = parsed;
+                    options.blockSizeSet = true;
                 } else {
                     options.maxOutputSize = parsed;
                 }
@@ -302,6 +304,7 @@ parse_options(int argc, char** argv, Options& options, std::string& error)
                         options.threads = parsed;
                     } else if (option == 'b') {
                         options.blockKiB = parsed;
+                        options.blockSizeSet = true;
                     } else {
                         options.maxOutputSize = parsed;
                     }
@@ -377,7 +380,7 @@ main(int argc, char** argv)
 
     try {
         if (options.decompress) {
-            pbgz::Decompressor decompressor(options.threads, chunkSize, options.maxOutputSize, options.sync);
+            pbgz::Decompressor decompressor(options.threads, chunkSize, options.maxOutputSize, options.sync, options.blockSizeSet);
             if (useStdin) {
                 if (options.threads > 1) {
                     std::cerr << "pbgz: stdin is not seekable; using one thread.\n";

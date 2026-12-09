@@ -17,10 +17,10 @@
 
 - The parallel decompressor uses rapidgzip's C++ API. BGZF's block markers let
   it parallelize much better than generic concatenated gzip members.
-- The default chunk is 1 MiB. `-b` is capped at 16 MiB so rapidgzip's 20x
-  chunk buffer stays bounded. A 1 MiB chunk balances BGZF and generic gzip:
-  BGZF decompresses better with smaller chunks, while generic gzip prefers
-  somewhat larger ones.
+- The default chunk is 1 MiB (auto-selected to 256 KiB for BGZF inputs unless
+  `-b` is given). `-b` is capped at 16 MiB so rapidgzip's 20x chunk buffer
+  stays bounded. A 1 MiB chunk balances BGZF and generic gzip: BGZF decompresses
+  better with smaller chunks, while generic gzip prefers somewhat larger ones.
 - Parallel decompression is only used for files larger than
   `max(4 MiB, 4 x -b)`; smaller files use the single-thread path even when
   `-T` is greater than 1.
