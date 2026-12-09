@@ -114,7 +114,7 @@ copy_bgzf_libdeflate(int fd,
             unsigned char header[18];
             size_t got = 0;
             while (got < 18) {
-                ssize_t r = ::read(fd, header + got, 18 - got);
+                ssize_t r = PBGZ_READ(fd, header + got, 18 - got);
                 if (r < 0) {
                     if (errno == EINTR) {
                         continue;
@@ -157,7 +157,7 @@ copy_bgzf_libdeflate(int fd,
 
             size_t done = 18;
             while (done < blockSize) {
-                ssize_t r = ::read(fd, block.data() + done, blockSize - done);
+                ssize_t r = PBGZ_READ(fd, block.data() + done, blockSize - done);
                 if (r < 0) {
                     if (errno == EINTR) {
                         continue;
@@ -213,21 +213,29 @@ copy_gzip_libdeflate(int fd,
                      const std::string& name,
                      size_t maxOutputSize = 0)
 {
-    const off_t fileSize = lseek(fd, 0, SEEK_END);
+#if defined(_WIN32)
+    const long long fileSize = _lseeki64(fd, 0, SEEK_END);
     if (fileSize < 0) {
         throw std::runtime_error("failed to read input: " + name);
     }
-    (void)lseek(fd, 0, SEEK_SET);
+    (void)_lseeki64(fd, 0, SEEK_SET);
+#else
+    const off_t fileSize = ::lseek(fd, 0, SEEK_END);
+    if (fileSize < 0) {
+        throw std::runtime_error("failed to read input: " + name);
+    }
+    (void)::lseek(fd, 0, SEEK_SET);
+#endif
 
     if (fileSize < 20) {
         throw std::runtime_error("input is not gzip/BGZF data: " + name);
     }
 
-    std::vector<unsigned char> compressed(fileSize);
+    std::vector<unsigned char> compressed(static_cast<size_t>(fileSize));
     size_t readDone = 0;
     while (readDone < static_cast<size_t>(fileSize)) {
-        ssize_t r = ::read(fd, compressed.data() + readDone,
-                           static_cast<size_t>(fileSize) - readDone);
+        const auto r = PBGZ_READ(fd, compressed.data() + readDone,
+                                 static_cast<size_t>(fileSize) - readDone);
         if (r < 0) {
             if (errno == EINTR) {
                 continue;

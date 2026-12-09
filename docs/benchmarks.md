@@ -23,7 +23,7 @@ Tools and backends:
 | `libdeflate-gzip` | 1.27 | libdeflate 1.27 | libdeflate 1.27 |
 | `pigz` | 2.8 | zlib 1.4 | zlib 1.4 |
 | `tigz` | 0.5.1 | libdeflate 1.27 | rapidgzip 0.10.1 + zlib-ng 2.3.3 |
-| `pbgz` | 0.4.0 | libdeflate 1.27 | libdeflate 1.27 (1T), rapidgzip 0.16.2 + zlib-ng 2.3.3 (parallel) |
+| `pbgz` | 0.4.1 | libdeflate 1.27 | libdeflate 1.27 (1T), rapidgzip 0.16.2 + zlib-ng 2.3.3 (parallel) |
 | `bgzip` | htslib 1.25 | libdeflate 1.27 | libdeflate 1.27 (BGZF), zlib 1.4 (gzip) |
 
 `pbgz` was built in Release mode with default options: ISA-L 2.32.1 enabled
