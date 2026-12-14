@@ -4,8 +4,10 @@ Parallel BGZF compression and decompression.
 
 - **Compression:** [BGZF](https://en.wikipedia.org/wiki/BGZF) blocks (64 KiB uncompressed payload) compressed with
   [libdeflate](https://github.com/ebiggers/libdeflate). Levels `-0` … `-12` map directly to libdeflate levels.
-- **Decompression:** [rapidgzip](https://github.com/mxmlnkn/rapidgzip) with [zlib-ng](https://github.com/zlib-ng/zlib-ng).
-  On x86-64, [ISA-L](https://github.com/intel/isa-l) is used when available; other architectures use zlib-ng only.
+- **Decompression:** BGZF blocks are independent, so they are decoded one
+  libdeflate call per block across all threads. Generic gzip uses [rapidgzip](https://github.com/mxmlnkn/rapidgzip);
+  single-threaded gzip uses [ISA-L](https://github.com/intel/isa-l) streaming when available, else libdeflate or
+  [zlib-ng](https://github.com/zlib-ng/zlib-ng).
 - **Output:** standard BGZF/gzip, readable by `bgzip`, `rapidgzip`, `gzip`,
   samtools, etc.
 
@@ -42,7 +44,7 @@ pbgz [options] [files]
 -f, --force     Overwrite output files
 -T, --threads N Worker threads, 0..64, 0 = all cores (default)
 -b, --block-size N
-                Decompression chunk size in KiB (default 1024, auto 256 for BGZF, max 16384)
+                Generic gzip chunk size in KiB (default auto, max 16384)
 -M, --max-output-size N
                 Maximum decompressed bytes (0 = unlimited)
     --no-sync   Skip fsync of the output and its directory (faster, less durable)

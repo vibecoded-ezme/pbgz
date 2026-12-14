@@ -47,8 +47,9 @@ libraries. `PREFIX` defaults to the CMake install prefix (`/usr/local`).
 
 ## Build options
 
-- `PBGZ_WITH_ISAL=ON|OFF` (default ON): use ISA-L for rapidgzip chunk decoding
-  on x86-64. A system copy is preferred; otherwise it is fetched.
+- `PBGZ_WITH_ISAL=ON|OFF` (default ON): use ISA-L on x86-64, both for pbgz's
+  own streaming single-thread gzip decoder and for rapidgzip's chunk decoding.
+  A system copy is preferred; otherwise it is fetched.
 - `PBGZ_FETCH_ISAL=ON|OFF` (default ON): allow fetching ISA-L when no suitable
   system copy exists.
 - `PBGZ_NATIVE=ON` (default OFF): compile with `-march=native -mtune=native`.

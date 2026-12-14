@@ -17,15 +17,36 @@
 
 ## Decompression
 
-- The parallel decompressor uses rapidgzip's C++ API. BGZF's block markers let
-  it parallelize much better than generic concatenated gzip members.
-- The default chunk is 1 MiB (auto-selected to 256 KiB for BGZF inputs unless
-  `-b` is given). `-b` is capped at 16 MiB so rapidgzip's 20x chunk buffer
-  stays bounded. A 1 MiB chunk balances BGZF and generic gzip: BGZF decompresses
-  better with smaller chunks, while generic gzip prefers somewhat larger ones.
-- Parallel decompression is only used for files larger than
-  `max(4 MiB, 4 x -b)`; smaller files use the single-thread path even when
-  `-T` is greater than 1.
+- BGZF blocks are independent deflate streams (each restarts the window), so
+  parallel BGZF decompression is a plain block pipeline: the caller thread
+  reads and validates blocks, a pool of workers decodes them with libdeflate
+  (one decompressor per worker), and the worker that completes the next block
+  in file order writes it. That keeps output ordered for files and pipes
+  without a dedicated writer thread, and avoids rapidgzip's marker/window
+  reconstruction, which only exists to handle back-references that cross
+  chunk boundaries in generic gzip.
+- The BGZF pipeline is bounded: a small pool of 64 KiB block buffers and a ring
+  of 64 KiB output slots (about 2 x workers x 64 KiB each), so memory does not
+  grow with the input.
+- With `-T N`, the caller thread reads and N workers decode (N - 1 workers when
+  N already covers every logical CPU, so the reader is not oversubscribed).
+- Parallel BGZF starts at 1 MiB; smaller BGZF files use the single-thread path
+  even when `-T` is greater than 1.
+- Generic (non-BGZF) gzip still uses rapidgzip, because arbitrary chunks can
+  contain back-references into earlier data. Its chunk size is scaled with the
+  input unless `-b` is given:
+  `clamp(compressed size / 64, 1 MiB, 16 MiB)`. Large files amortize
+  rapidgzip's per-chunk window work this way, while small files keep enough
+  chunks to fill the pool. `-b` is capped at 16 MiB so rapidgzip's 20x chunk
+  buffer stays bounded.
+- Parallel generic gzip is only used with at least 3 threads (`-T 3`); with one
+  or two threads the single-thread path is faster because rapidgzip re-decodes
+  the start of every chunk to reconstruct its window. It also starts only for
+  files of at least `max(4 MiB, 4 x chunk)`.
+- Single-threaded generic gzip uses ISA-L streaming when ISA-L is compiled in.
+  It has constant memory and no size limit, which removes the old cliff where
+  files above 256 MiB fell back to zlib-ng's `gzread`. Without ISA-L, files up
+  to 256 MiB use libdeflate on the whole file and larger ones use zlib-ng.
 - rapidgzip creates its worker pool per file: the pool is owned by the
   file-bound `GzipChunkFetcher` and there is no public rebind API, even
   upstream. pbgz does not patch the pinned dependency to reuse it.

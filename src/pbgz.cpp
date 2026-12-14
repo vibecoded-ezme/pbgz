@@ -143,7 +143,7 @@ print_help()
         "  -k, --keep          Keep input files\n"
         "  -f, --force         Overwrite output files\n"
         "  -T, --threads N     Worker threads, 0..64, 0 = all cores (default)\n"
-        "  -b, --block-size N  Decompression chunk size in KiB (default 1024, auto 256 for BGZF, max 16384)\n"
+        "  -b, --block-size N  Generic gzip chunk size in KiB (default auto, max 16384)\n"
         "  -M, --max-output-size N  Maximum decompressed bytes (0 = unlimited)\n"
         "      --no-sync       Skip fsync of the output and its directory (faster, less durable)\n"
         "  -h, --help          Print this help and quit\n"
@@ -151,7 +151,8 @@ print_help()
         "\n"
         "With no files, pbgz reads stdin and writes stdout.  Parallel\n"
         "decompression needs a seekable file, so stdin decompression uses one thread.\n"
-        "Parallel decompression is used for files larger than max(4 MiB, 4 x block size).\n";
+        "Parallel decompression starts at 1 MiB for BGZF and at max(4 MiB, 4 x block size)\n"
+        "for generic gzip.\n";
 }
 
 bool

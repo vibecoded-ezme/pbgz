@@ -28,6 +28,7 @@
     #include <io.h>
     #include <sys/stat.h>
     #define PBGZ_READ _read
+    #define PBGZ_WRITE _write
     #define PBGZ_CLOSE _close
 #else
     #include <fcntl.h>
@@ -35,6 +36,7 @@
     #include <sys/stat.h>
     #include <unistd.h>
     #define PBGZ_READ ::read
+    #define PBGZ_WRITE ::write
     #define PBGZ_CLOSE ::close
 #endif
 

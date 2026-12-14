@@ -1,5 +1,6 @@
-// pbgz: decompression.  Single-threaded paths use zlib-ng's gzip stream API;
-// parallel file decompression uses rapidgzip's parallel reader.
+// pbgz: decompression.  Single-threaded generic gzip uses ISA-L (when
+// available) or libdeflate/zlib-ng; parallel BGZF uses one libdeflate call per
+// independent block, and parallel generic gzip uses rapidgzip's reader.
 #pragma once
 
 #include <algorithm>
@@ -8,7 +9,6 @@
 #include <cstring>
 #include <cstdio>
 #include <cstdlib>
-#include <limits>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -27,11 +27,16 @@
     #define PBGZ_CLOSE_FD close
 #endif
 
+#if defined(PBGZ_WITH_ISAL)
+    #include <igzip_lib.h>
+#endif
+
 #include <zlib.h>
 #include <libdeflate.h>
 #include "rapidgzip.hpp"
 #include <filereader/Standard.hpp>
 
+#include "pbgz_bgzf_parallel.hpp"
 #include "pbgz_io.hpp"
 
 namespace pbgz
@@ -346,6 +351,100 @@ copy_gzip_libdeflate(int fd,
     }
 }
 
+#if defined(PBGZ_WITH_ISAL)
+// Streaming single-threaded gzip decompression with ISA-L.  Memory use is
+// constant, so unlike the whole-file libdeflate path it works for inputs of
+// any size, and it handles concatenated gzip members.
+inline void
+copy_gzip_isal(int fd,
+               FILE* output,
+               const std::string& name,
+               size_t maxOutputSize = 0)
+{
+    struct inflate_state state;
+    isal_inflate_init(&state);
+    state.crc_flag = ISAL_GZIP;
+
+    std::vector<uint8_t> input;
+    std::vector<uint8_t> out;
+    try {
+        input.resize(1U << 20);
+        out.resize(1U << 20);
+    } catch (...) {
+        throw std::runtime_error("failed to allocate decompression buffers: " + name);
+    }
+
+    bool sawEndOfFile = false;
+    bool sawCompleteMember = false;
+    bool memberInProgress = true;
+    size_t totalOutput = 0;
+
+    for (;;) {
+        if (state.avail_in == 0 && !sawEndOfFile) {
+            int r = 0;
+            do {
+                r = static_cast<int>(PBGZ_READ(fd, input.data(), input.size()));
+            } while (r < 0 && errno == EINTR);
+            if (r < 0) {
+                throw std::runtime_error("failed to read input: " + name);
+            }
+            if (r == 0) {
+                sawEndOfFile = true;
+            }
+            state.next_in = input.data();
+            state.avail_in = static_cast<uint32_t>(r);
+        }
+
+        if (state.avail_in == 0 && sawEndOfFile) {
+            if (!memberInProgress) {
+                // The input ended exactly at a member boundary.
+                break;
+            }
+            throw std::runtime_error((sawCompleteMember || (totalOutput != 0))
+                                         ? "decompression failed: " + name
+                                         : "input is not gzip/BGZF data: " + name);
+        }
+
+        memberInProgress = true;
+        state.next_out = out.data();
+        state.avail_out = static_cast<uint32_t>(out.size());
+        const int result = isal_inflate(&state);
+        const size_t produced = out.size() - state.avail_out;
+
+        if (result < 0 || result == ISAL_NEED_DICT) {
+            if (!sawCompleteMember && (totalOutput == 0)
+                && (result == ISAL_INVALID_WRAPPER
+                    || result == ISAL_UNSUPPORTED_METHOD)) {
+                throw std::runtime_error("input is not gzip/BGZF data: " + name);
+            }
+            throw std::runtime_error("decompression failed: " + name);
+        }
+
+        if ((maxOutputSize != 0)
+            && ((totalOutput > maxOutputSize)
+                || (produced > maxOutputSize - totalOutput))) {
+            throw std::runtime_error(
+                "decompressed output exceeds the configured limit: " + name);
+        }
+        if (produced != 0) {
+            totalOutput += produced;
+            if (std::fwrite(out.data(), 1, produced, output) != produced) {
+                throw std::runtime_error("failed to write decompressed output");
+            }
+        }
+
+        if (state.block_state == ISAL_BLOCK_FINISH) {
+            // Concatenated members are allowed: start the next gzip stream.
+            sawCompleteMember = true;
+            memberInProgress = false;
+            isal_inflate_reset(&state);
+            state.crc_flag = ISAL_GZIP;
+            continue;
+        }
+    }
+}
+#endif
+
 inline bool
 is_bgzf(int fd)
 {
@@ -416,6 +515,15 @@ public:
             if (inputFd < 0) {
                 throw std::runtime_error("cannot duplicate stdin");
             }
+#if defined(PBGZ_WITH_ISAL)
+            try {
+                detail::copy_gzip_isal(inputFd, file, "stdin", m_maxOutputSize);
+            } catch (...) {
+                PBGZ_CLOSE_FD(inputFd);
+                throw;
+            }
+            PBGZ_CLOSE_FD(inputFd);
+#else
             gzFile gzip = gzdopen(inputFd, "rb");
             if (gzip == nullptr) {
                 PBGZ_CLOSE_FD(inputFd);
@@ -423,6 +531,7 @@ public:
             }
 
             detail::copy_gzip_stream(gzip, file, "stdin", m_maxOutputSize);
+#endif
             finish_output(file, output);
             commit_output(output);
         } catch (...) {
@@ -445,24 +554,55 @@ public:
 
         const bool isBgzf = detail::is_bgzf(input.fd());
 
-        // BGZF decompresses better with smaller chunks; auto-select a smaller
-        // default for BGZF unless the user explicitly chose one.
+        // Generic gzip parallel decoding costs more per chunk than sequential
+        // decoding (rapidgzip reconstructs the window of every chunk), so it
+        // starts paying off only with enough workers.  Its chunk size is
+        // scaled with the input: larger chunks amortize that overhead, while
+        // small inputs still need enough chunks to fill the pool.
         size_t effectiveChunkSize = m_chunkSize;
-        if (!m_chunkSizeExplicit && isBgzf) {
-            effectiveChunkSize = 256U * 1024U;
+        if (!m_chunkSizeExplicit && !isBgzf) {
+            const size_t scaled = (result.snapshot.valid ? result.snapshot.size : 0) / 64;
+            effectiveChunkSize =
+                std::clamp<size_t>(scaled, 1U << 20, 16U << 20);
         }
 
         bool useParallel = m_threads > 1;
+        if (useParallel && !isBgzf && (m_threads <= 2)) {
+            useParallel = false;
+        }
         if (useParallel) {
-            const size_t fourMiB = 4U << 20;
-            const size_t scaledThreshold =
-                (effectiveChunkSize > (std::numeric_limits<size_t>::max() / 4))
-                    ? std::numeric_limits<size_t>::max()
-                    : effectiveChunkSize * 4;
-            const size_t threshold = std::max(fourMiB, scaledThreshold);
+            // BGZF blocks are independent and cheap to dispatch, so the native
+            // path pays off on much smaller files than rapidgzip's.
+            const size_t threshold = isBgzf
+                ? (1U << 20)
+                : std::max<size_t>(4U << 20, effectiveChunkSize * 4);
             if (result.snapshot.valid && (result.snapshot.size < threshold)) {
                 useParallel = false;
             }
+        }
+
+        if (useParallel && isBgzf) {
+            auto output = open_output_secure(outputPath, force, m_sync);
+            register_active_temp(output.tempPath);
+            try {
+                detail::BgzfParallelDecoder decoder(input.fd(),
+                                                    output.fd,
+                                                    m_threads,
+                                                    inputPath,
+                                                    m_maxOutputSize);
+                decoder.run();
+                if (!output.isStdout && m_sync) {
+                    sync_output_fd(output.fd);
+                }
+                close_output(output);
+                result.unchanged = !file_snapshot_changed(input.fd(), result.snapshot);
+                input.reset();
+                commit_output(output);
+            } catch (...) {
+                abort_output(output);
+                throw;
+            }
+            return result;
         }
 
         if (useParallel) {
@@ -524,21 +664,37 @@ public:
         try {
             if (isBgzf) {
                 detail::copy_bgzf_libdeflate(input.fd(), file, inputPath, m_maxOutputSize);
-            } else if (result.snapshot.valid
-                       && result.snapshot.size <= (256ULL << 20)) {
-                detail::copy_gzip_libdeflate(input.fd(), file, inputPath, m_maxOutputSize);
             } else {
-                const int duplicate = PBGZ_DUP(input.fd());
-                if (duplicate < 0) {
-                    throw std::runtime_error("cannot duplicate input descriptor");
+#if defined(PBGZ_WITH_ISAL)
+                if (result.snapshot.valid
+                    && result.snapshot.size <= (256ULL << 20)) {
+                    detail::copy_gzip_libdeflate(input.fd(), file, inputPath,
+                                                 m_maxOutputSize);
+                } else {
+                    // Constant memory and no size limit, unlike the whole-file
+                    // libdeflate path.
+                    detail::copy_gzip_isal(input.fd(), file, inputPath,
+                                           m_maxOutputSize);
                 }
-                gzFile gzip = gzdopen(duplicate, "rb");
-                if (gzip == nullptr) {
-                    PBGZ_CLOSE_FD(duplicate);
-                    throw std::runtime_error("cannot open input: " + inputPath);
-                }
+#else
+                if (result.snapshot.valid
+                    && result.snapshot.size <= (256ULL << 20)) {
+                    detail::copy_gzip_libdeflate(input.fd(), file, inputPath,
+                                                 m_maxOutputSize);
+                } else {
+                    const int duplicate = PBGZ_DUP(input.fd());
+                    if (duplicate < 0) {
+                        throw std::runtime_error("cannot duplicate input descriptor");
+                    }
+                    gzFile gzip = gzdopen(duplicate, "rb");
+                    if (gzip == nullptr) {
+                        PBGZ_CLOSE_FD(duplicate);
+                        throw std::runtime_error("cannot open input: " + inputPath);
+                    }
 
-                detail::copy_gzip_stream(gzip, file, inputPath, m_maxOutputSize);
+                    detail::copy_gzip_stream(gzip, file, inputPath, m_maxOutputSize);
+                }
+#endif
             }
             finish_output(file, output);
             result.unchanged = !file_snapshot_changed(input.fd(), result.snapshot);
