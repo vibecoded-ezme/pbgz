@@ -53,6 +53,44 @@
 - With no file arguments pbgz reads stdin and writes stdout. Parallel
   decompression needs a seekable file, so stdin decompression uses one thread.
 
+### pidb (`pigz -i` gzip)
+
+- `include/pidb.h` is the vendored single-header pidb 1.0.0 library (MIT) and
+  `src/pidb_impl.cpp` is its single `PIDB_IMPLEMENTATION` translation unit,
+  compiled into the `pbgz` target. There is no fetch step, CMake option or
+  extra dependency for it.
+- pidb is tried for regular, non-BGZF files up to 512 MiB compressed. pbgz
+  reads the whole input into memory and scans it for the nine-byte `pigz -i`
+  sync-flush marker (`00 00 ff ff 00 00 00 ff ff`) as a cheap format hint. If
+  the marker is present, `pidb_gzip_decompress_stream()` is called with
+  `min(threads, 64)` workers. If it is absent the buffer is freed and the
+  input goes to the general gzip path; that path then reads the file again.
+- pidb runs even at `-T 1` and `-T 2` (with one or two workers); the
+  single-thread fallback for other generic gzip does not apply to it.
+  Concatenated independent gzip members are accepted and streamed in order.
+- The backend is libdeflate: each pidb worker owns one libdeflate decompressor
+  (`pidb_worker_init`/`pidb_worker_free`), pidb's `inflate_ex` callback
+  decodes raw deflate blocks with `libdeflate_deflate_decompress_ex`
+  (`LIBDEFLATE_INSUFFICIENT_SPACE` is reported back as
+  `PIDB_BACKEND_INSUFFICIENT_OUTPUT`), and CRC32 uses `libdeflate_crc32`.
+  pidb itself parses the gzip headers and trailers and verifies CRC32 and
+  ISIZE.
+- Decoded blocks are streamed: pidb invokes the callback with each block in
+  file order and pbgz writes it straight to the output descriptor (the secure
+  temporary file or stdout) without allocating a full output buffer.
+  `-M`/`--max-output-size` is checked per chunk before writing.
+- Fallback: if pidb reports `PIDB_ERR_GZIP_NOT_INDEPENDENT`,
+  `PIDB_ERR_GZIP_TRIAL_BUDGET` or `PIDB_ERR_UNSUPPORTED`, the temporary output
+  is discarded and the general gzip path runs (rapidgzip for parallel
+  decompression, otherwise the single-thread path). If the output is stdout
+  and bytes have already been written, pbgz aborts instead of duplicating
+  output. Header, CRC32, ISIZE and backend errors are reported, not retried;
+  exceeding `-M` aborts with the limit error.
+- Memory: the compressed input copy plus pidb's reusable ordered slot buffers
+  (about 72-76 MiB RSS on the 69.6 MB Silesia `pigz -i` file). Inputs over
+  512 MiB compressed and stdin skip pidb and stay on the existing paths with
+  bounded memory.
+
 ## musl allocator
 
 musl's default allocator limits rapidgzip's parallel decompression. Build musl

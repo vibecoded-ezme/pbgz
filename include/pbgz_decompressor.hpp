@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
+#include <new>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -38,6 +39,7 @@
 
 #include "pbgz_bgzf_parallel.hpp"
 #include "pbgz_io.hpp"
+#include "pidb.h"
 
 namespace pbgz
 {
@@ -484,6 +486,309 @@ is_bgzf(int fd)
     return true;
 }
 
+
+// ---------------------------------------------------------------------------
+// pidb pigz -i GZIP backend
+// ---------------------------------------------------------------------------
+
+struct PidbDecodeState
+{
+    libdeflate_decompressor* decompressor{ nullptr };
+};
+
+inline int
+pidb_worker_init(void** state, uint32_t workerIndex, void* userdata)
+{
+    (void)workerIndex;
+    (void)userdata;
+    auto* s = new (std::nothrow) PidbDecodeState();
+    if (s == nullptr) {
+        return -1;
+    }
+    s->decompressor = libdeflate_alloc_decompressor();
+    if (s->decompressor == nullptr) {
+        delete s;
+        return -2;
+    }
+    *state = s;
+    return 0;
+}
+
+inline void
+pidb_worker_free(void* state, uint32_t workerIndex, void* userdata)
+{
+    (void)workerIndex;
+    (void)userdata;
+    auto* s = static_cast<PidbDecodeState*>(state);
+    if (s != nullptr) {
+        if (s->decompressor != nullptr) {
+            libdeflate_free_decompressor(s->decompressor);
+        }
+        delete s;
+    }
+}
+
+inline int
+pidb_inflate_ex(
+    const void* input,
+    size_t inputSize,
+    void* output,
+    size_t outputCapacity,
+    size_t* actualInput,
+    size_t* actualOutput,
+    uint64_t blockIndex,
+    void* workerState,
+    void* userdata)
+{
+    (void)blockIndex;
+    (void)userdata;
+    auto* s = static_cast<PidbDecodeState*>(workerState);
+    if (s == nullptr || s->decompressor == nullptr) {
+        return 1;
+    }
+    size_t actualIn = 0;
+    size_t actualOut = 0;
+    const enum libdeflate_result result = libdeflate_deflate_decompress_ex(
+        s->decompressor, input, inputSize, output, outputCapacity,
+        &actualIn, &actualOut);
+    if (result == LIBDEFLATE_INSUFFICIENT_SPACE) {
+        return PIDB_BACKEND_INSUFFICIENT_OUTPUT;
+    }
+    if (result != LIBDEFLATE_SUCCESS) {
+        return static_cast<int>(result);
+    }
+    *actualInput = actualIn;
+    *actualOutput = actualOut;
+    return 0;
+}
+
+inline int
+pidb_inflate_exact(
+    const void* input,
+    size_t inputSize,
+    void* output,
+    size_t outputSize,
+    size_t* actualOutput,
+    void* workerState,
+    void* userdata)
+{
+    size_t actualIn = 0;
+    size_t actualOut = 0;
+    const int result = pidb_inflate_ex(
+        input, inputSize, output, outputSize, &actualIn, &actualOut,
+        0, workerState, userdata);
+    if (result != 0 || actualIn != inputSize || actualOut != outputSize) {
+        return result != 0 ? result : 100;
+    }
+    *actualOutput = actualOut;
+    return 0;
+}
+
+inline uint32_t
+pidb_crc32(uint32_t crc, const void* data, size_t size, void* userdata)
+{
+    (void)userdata;
+    return libdeflate_crc32(crc, data, size);
+}
+
+inline pidb_backend
+pidb_libdeflate_backend()
+{
+    pidb_backend backend{};
+    backend.capabilities = static_cast<uint32_t>(
+        PIDB_BACKEND_CAP_INFLATE
+        | PIDB_BACKEND_CAP_INFLATE_EX
+        | PIDB_BACKEND_CAP_CRC32
+        | PIDB_BACKEND_CAP_WORKER_STATE);
+    backend.inflate = pidb_inflate_exact;
+    backend.inflate_ex = pidb_inflate_ex;
+    backend.worker_init = pidb_worker_init;
+    backend.worker_free = pidb_worker_free;
+    backend.crc32 = pidb_crc32;
+    backend.userdata = nullptr;
+    return backend;
+}
+
+inline void
+seek_fd_start(int fd)
+{
+#if defined(_WIN32)
+    (void)_lseeki64(fd, 0, SEEK_SET);
+#else
+    (void)::lseek(fd, 0, SEEK_SET);
+#endif
+}
+
+// Scan a seekable descriptor for the pigz -i synchronization marker. This is
+// only a fast format hint: the pidb GZIP adapter performs full validation.
+inline bool
+is_pigz_independent_fd(int fd, size_t fileSize)
+{
+    static const uint8_t marker[9] = {
+        0x00, 0x00, 0xff, 0xff, 0x00, 0x00, 0x00, 0xff, 0xff
+    };
+    constexpr size_t BUFFER_SIZE = 256U * 1024U;
+    std::vector<uint8_t> buffer(BUFFER_SIZE + 8);
+    size_t carry = 0;
+    size_t total = 0;
+    seek_fd_start(fd);
+    while (total < fileSize) {
+        size_t want = std::min(BUFFER_SIZE, fileSize - total);
+        uint8_t* target = buffer.data() + carry;
+        size_t got = 0;
+        while (got < want) {
+            const auto n = PBGZ_READ(fd, target + got, want - got);
+            if (n < 0) {
+                if (errno == EINTR) {
+                    continue;
+                }
+                seek_fd_start(fd);
+                return false;
+            }
+            if (n == 0) {
+                break;
+            }
+            got += static_cast<size_t>(n);
+        }
+        if (got == 0) {
+            break;
+        }
+        const size_t available = carry + got;
+        const uint8_t* data = buffer.data();
+        size_t scan = 0;
+        while (scan + 9 <= available) {
+            const uint8_t* hit = static_cast<const uint8_t*>(
+                std::memchr(data + scan, 0, available - 9 - scan + 1));
+            if (hit == nullptr) {
+                break;
+            }
+            const size_t pos = static_cast<size_t>(hit - data);
+            if (std::memcmp(hit, marker, 9) == 0) {
+                seek_fd_start(fd);
+                return true;
+            }
+            scan = pos + 1;
+        }
+        carry = std::min<size_t>(available, 8);
+        std::memmove(buffer.data(), buffer.data() + (available - carry), carry);
+        total += got;
+    }
+    seek_fd_start(fd);
+    return false;
+}
+
+inline bool
+read_all_fd(int fd, size_t fileSize, std::vector<uint8_t>& data)
+{
+    data.resize(fileSize);
+    seek_fd_start(fd);
+    size_t done = 0;
+    while (done < fileSize) {
+        const auto n = PBGZ_READ(fd, data.data() + done, fileSize - done);
+        if (n < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            seek_fd_start(fd);
+            return false;
+        }
+        if (n == 0) {
+            seek_fd_start(fd);
+            return false;
+        }
+        done += static_cast<size_t>(n);
+    }
+    seek_fd_start(fd);
+    return true;
+}
+
+struct PidbGzipInput
+{
+    bool applicable{ false };
+    std::vector<uint8_t> data;
+};
+
+inline PidbGzipInput
+load_pidb_gzip_input(int fd, size_t fileSize)
+{
+    constexpr uint64_t maxPidbInput = 512ULL << 20;
+    PidbGzipInput result;
+    if (fileSize == 0 || fileSize > maxPidbInput) {
+        return result;
+    }
+    try {
+        if (!read_all_fd(fd, fileSize, result.data)) {
+            return PidbGzipInput{};
+        }
+    } catch (const std::bad_alloc&) {
+        return PidbGzipInput{};
+    }
+    static const uint8_t marker[9] = {
+        0x00, 0x00, 0xff, 0xff, 0x00, 0x00, 0x00, 0xff, 0xff
+    };
+    bool foundMarker = false;
+    size_t scan = 0;
+    while (scan + 9 <= result.data.size()) {
+        const uint8_t* hit = static_cast<const uint8_t*>(
+            std::memchr(result.data.data() + scan, 0,
+                        result.data.size() - 9 - scan + 1));
+        if (hit == nullptr) {
+            break;
+        }
+        const size_t pos = static_cast<size_t>(hit - result.data.data());
+        if (std::memcmp(hit, marker, 9) == 0) {
+            foundMarker = true;
+            break;
+        }
+        scan = pos + 1;
+    }
+    if (!foundMarker) {
+        return PidbGzipInput{};
+    }
+    result.applicable = true;
+    return result;
+}
+
+struct PidbStreamSink
+{
+    int fd{ -1 };
+    size_t maxOutputSize{ 0 };
+    size_t totalOutput{ 0 };
+    bool limitExceeded{ false };
+    bool writeFailed{ false };
+};
+
+inline int
+pidb_stream_write(void* userdata, const void* data, size_t size)
+{
+    auto* sink = static_cast<PidbStreamSink*>(userdata);
+    if ((sink->maxOutputSize != 0)
+        && ((sink->totalOutput > sink->maxOutputSize)
+            || (size > sink->maxOutputSize - sink->totalOutput))) {
+        sink->limitExceeded = true;
+        return -1;
+    }
+    const auto* bytes = static_cast<const unsigned char*>(data);
+    size_t done = 0;
+    while (done < size) {
+        const auto written = PBGZ_WRITE(sink->fd, bytes + done, size - done);
+        if (written < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            sink->writeFailed = true;
+            return -1;
+        }
+        if (written == 0) {
+            sink->writeFailed = true;
+            return -1;
+        }
+        done += static_cast<size_t>(written);
+    }
+    sink->totalOutput += size;
+    return 0;
+}
+
 }  // namespace detail
 
 
@@ -553,6 +858,65 @@ public:
         result.snapshot = file_snapshot(input.fd());
 
         const bool isBgzf = detail::is_bgzf(input.fd());
+
+        if (!isBgzf && result.snapshot.valid) {
+            const size_t inputSize = static_cast<size_t>(result.snapshot.size);
+            auto candidate = detail::load_pidb_gzip_input(input.fd(), inputSize);
+            if (candidate.applicable) {
+                auto output = open_output_secure(outputPath, force, m_sync);
+                register_active_temp(output.tempPath);
+                pidb_gzip_info info{};
+                detail::PidbStreamSink sink;
+                sink.fd = output.fd;
+                sink.maxOutputSize = m_maxOutputSize;
+                pidb_result decode = PIDB_OK;
+                {
+                    pidb_config config{};
+                    config.backend = detail::pidb_libdeflate_backend();
+                    config.worker_count = static_cast<uint32_t>(
+                        std::min<size_t>(m_threads, 64));
+                    decode = pidb_gzip_decompress_stream(
+                        &config, candidate.data.data(), candidate.data.size(),
+                        detail::pidb_stream_write, &sink, &info);
+                    candidate.data.clear();
+                    candidate.data.shrink_to_fit();
+                }
+                if (decode == PIDB_OK) {
+                    if (!output.isStdout && m_sync) {
+                        sync_output_fd(output.fd);
+                    }
+                    close_output(output);
+                    result.unchanged = !file_snapshot_changed(input.fd(), result.snapshot);
+                    input.reset();
+                    commit_output(output);
+                    return result;
+                }
+                const bool fallback =
+                    decode == PIDB_ERR_GZIP_NOT_INDEPENDENT
+                    || decode == PIDB_ERR_GZIP_TRIAL_BUDGET
+                    || decode == PIDB_ERR_UNSUPPORTED;
+                if (sink.limitExceeded) {
+                    abort_output(output);
+                    throw std::runtime_error(
+                        "decompressed output exceeds the configured limit");
+                }
+                if (fallback
+                    && (sink.totalOutput == 0 || !output.isStdout)) {
+                    // Speculative streaming output is discarded before the
+                    // general multi-member decoder takes over.
+                    abort_output(output);
+                } else {
+                    abort_output(output);
+                    if (sink.writeFailed || decode == PIDB_ERR_OUTPUT) {
+                        throw std::runtime_error(
+                            "failed to write decompressed output");
+                    }
+                    throw std::runtime_error(
+                        std::string("decompression failed: ")
+                        + pidb_strerror(decode));
+                }
+            }
+        }
 
         // Generic gzip parallel decoding costs more per chunk than sequential
         // decoding (rapidgzip reconstructs the window of every chunk), so it

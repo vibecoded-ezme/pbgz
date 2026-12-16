@@ -5,7 +5,9 @@ Parallel BGZF compression and decompression.
 - **Compression:** [BGZF](https://en.wikipedia.org/wiki/BGZF) blocks (64 KiB uncompressed payload) compressed with
   [libdeflate](https://github.com/ebiggers/libdeflate). Levels `-0` … `-12` map directly to libdeflate levels.
 - **Decompression:** BGZF blocks are independent, so they are decoded one
-  libdeflate call per block across all threads. Generic gzip uses [rapidgzip](https://github.com/mxmlnkn/rapidgzip);
+  libdeflate call per block across all threads. Independent-block gzip written
+  by `pigz -i` is decoded with the vendored pidb library using the same
+  libdeflate backend. Generic gzip uses [rapidgzip](https://github.com/mxmlnkn/rapidgzip);
   single-threaded gzip uses [ISA-L](https://github.com/intel/isa-l) streaming when available, else libdeflate or
   [zlib-ng](https://github.com/zlib-ng/zlib-ng).
 - **Output:** standard BGZF/gzip, readable by `bgzip`, `rapidgzip`, `gzip`,
@@ -13,19 +15,19 @@ Parallel BGZF compression and decompression.
 
 ## Quick start
 
-Requirements: CMake ≥ 3.17, a C++17 compiler, pthreads, and git. `nasm` is
-needed only for fetched ISA-L on x86-64.
+Requirements: GNU make, CMake ≥ 3.17, a C++17 compiler, pthreads, and git.
+`nasm` is needed only for fetched ISA-L on x86-64.
 
 ```bash
 git clone <repo>
 cd pbgz
-./build.sh
+make
 ```
 
 The binary is `build/pbgz`. Install it with:
 
 ```bash
-PREFIX=$HOME/.local PBGZ_INSTALL=ON ./build.sh
+make install PREFIX=$HOME/.local
 ```
 
 Cross-compilation, PGO, sanitizer, allocator, and dependency details are in
@@ -74,7 +76,7 @@ pbgz/
 ├── src/
 ├── tests/
 ├── .gitignore
-├── build.sh
+├── Makefile
 ├── CMakeLists.txt
 ├── LICENSE
 └── README.md
@@ -91,6 +93,8 @@ sources into its build directory at configure time; they are not committed.
   behavior, musl allocator, I/O and safety guarantees.
 - [Benchmarks](docs/benchmarks.md): compression ratio and speed against
   libdeflate-gzip, pigz, tigz, and bgzip.
+- [pidb integration](docs/pidb-integration.md): how the vendored `pidb.h`
+  decodes `pigz -i` independent-block gzip, its fallback rules and benchmarks.
 
 ## License
 

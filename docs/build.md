@@ -2,6 +2,7 @@
 
 ## Requirements
 
+- GNU make
 - CMake ≥ 3.17
 - A C++17 compiler (GCC, Clang, or MinGW-w64)
 - pthreads (provided by the platform)
@@ -13,10 +14,14 @@
 ```bash
 git clone <repo>
 cd pbgz
-./build.sh
+make
 ```
 
-The binary is `build/pbgz`. Or use CMake directly:
+The binary is `build/pbgz`. `make V=1` shows the full commands and `make help`
+lists the targets and variables. `make clean` removes the build directory and
+`make distclean` also removes `compile_commands.json`.
+
+Or use CMake directly:
 
 ```bash
 cmake -S . -B build
@@ -30,22 +35,30 @@ cmake .
 cmake --build . -j
 ```
 
-`PBGZ_BUILD_DIR` selects the build directory used by `build.sh` (default
-`build`).
+`BUILD_DIR` selects the build directory (default `build`), e.g.
+`make BUILD_DIR=out`; the kernel-style `make O=out` is accepted too. `JOBS`
+sets the build parallelism (default: the CPU count).
 
 ## Install
 
 ```bash
-PREFIX=$HOME/.local PBGZ_INSTALL=ON ./build.sh
-# or, after a normal build:
+make install PREFIX=$HOME/.local
+# staging directory for packaging:
+make install DESTDIR=/tmp/stage
+# or, after a build, through CMake directly:
 cmake --install build --prefix /usr/local --component pbgz
 ```
 
 This installs the `pbgz` binary, README/LICENSE, and these docs under
 `share/doc/pbgz`. The `pbgz` component excludes the fetched dependency
-libraries. `PREFIX` defaults to the CMake install prefix (`/usr/local`).
+libraries. `PREFIX` defaults to `/usr/local`; `DESTDIR` is prepended by CMake
+for staging.
 
 ## Build options
+
+Set the options as make variables; the matching CMake `-D` option has the same
+name when invoking CMake directly. `CMAKE_ARGS="..."` is passed through to
+CMake unchanged.
 
 - `PBGZ_WITH_ISAL=ON|OFF` (default ON): use ISA-L on x86-64, both for pbgz's
   own streaming single-thread gzip decoder and for rapidgzip's chunk decoding.
@@ -61,8 +74,8 @@ libraries. `PREFIX` defaults to the CMake install prefix (`/usr/local`).
 - `PBGZ_MIMALLOC=ON` (default OFF): link the pinned mimalloc allocator. Fetched
   only when enabled. Recommended for musl; see
   [musl allocator](technical.md#musl-allocator).
-- `PBGZ_PGO=generate|use` and `PBGZ_PGO_DIR`: two-stage PGO. Normally driven by
-  `PBGZ_PGO=ON ./build.sh`; see below.
+- `PBGZ_PGO=generate|use` and `PBGZ_PGO_DIR`: the underlying two-stage PGO
+  options; normally driven by `make pgo`, see below.
 
 On GCC/Clang the build uses `-Wall -Wextra -Wpedantic`, stack protector, and
 `_GLIBCXX_ASSERTIONS`. Unix-like targets also use RELRO/NOW and PIE; non-Debug
@@ -75,21 +88,26 @@ builds add FORTIFY.
 - rapidgzip `rapidgzip-v0.16.2` (headers only)
 - mimalloc (optional, pinned commit, fetched only with `PBGZ_MIMALLOC=ON`)
 
-CMake fetches dependency sources into the build directory; they are not
-committed.
+pidb 1.0.0 is vendored in the source tree: `include/pidb.h` is the single
+header and `src/pidb_impl.cpp` is its `PIDB_IMPLEMENTATION` translation unit.
+It has no fetch step and no CMake option.
+
+CMake fetches the other dependency sources into the build directory; they are
+not committed.
 
 ISA-L is optional. CMake first looks for a system ISA-L; if none is found and
 `PBGZ_FETCH_ISAL=ON` (default), it fetches rapidgzip's ISA-L fork. Disable it
-with `-DPBGZ_WITH_ISAL=OFF` or prevent fetching with `-DPBGZ_FETCH_ISAL=OFF`.
+with `make PBGZ_WITH_ISAL=OFF` (or `-DPBGZ_WITH_ISAL=OFF` for CMake) or prevent
+fetching with `PBGZ_FETCH_ISAL=OFF`.
 
 ## Profile-guided optimization
 
 ```bash
-PBGZ_PGO=ON ./build.sh
+make pgo
 ```
 
 This builds an instrumented binary, trains zlib-ng on a generated text+random
-corpus (or a file given by `PBGZ_PGO_CORPUS=/path`), then rebuilds with
+corpus (or a file given by `PGO_CORPUS=/path`), then rebuilds with
 `-fprofile-use`. Only zlib-ng is instrumented; the compression paths are not.
 PGO is off by default because it needs two builds and is GCC-only.
 
@@ -152,8 +170,8 @@ rapidgzip's decoder workers.
 The build works on Termux; ISA-L is skipped on AArch64 and zlib-ng is used.
 
 ```bash
-pkg install cmake clang git
-./build.sh
+pkg install make cmake clang git
+make
 ```
 
 Clang is handled explicitly: pbgz uses `-fconstexpr-steps` instead of GCC's

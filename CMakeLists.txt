@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.17)
-project(pbgz VERSION 0.5.0 LANGUAGES C CXX)
+project(pbgz VERSION 0.6.0 LANGUAGES C CXX)
 
 
 set(CMAKE_CXX_STANDARD 17)
@@ -118,7 +118,7 @@ endif()
 configure_file(config/pbgz_version.h.in
                "${CMAKE_CURRENT_BINARY_DIR}/include/pbgz_version.h" @ONLY)
 
-add_executable(pbgz src/pbgz.cpp)
+add_executable(pbgz src/pbgz.cpp src/pidb_impl.cpp)
 
 if(PBGZ_HAS_PTHREAD_SETATTR_DEFAULT_NP)
   target_compile_definitions(pbgz PRIVATE PBGZ_HAS_PTHREAD_SETATTR_DEFAULT_NP=1)
