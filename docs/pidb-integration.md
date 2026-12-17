@@ -15,14 +15,17 @@ a pidb path for `pigz -i` independent-mode GZIP files.
     capacity-aware `inflate_ex` (reporting actual input/output and mapping
     `LIBDEFLATE_INSUFFICIENT_SPACE` to the pidb contract), and optional
     `libdeflate_crc32`.
-  - For non-BGZF files up to 512 MiB compressed, reads the input into memory,
-    quickly scans for the nine-byte pigz marker as a format hint, and invokes
-    `pidb_gzip_decompress_stream()` with the configured worker count. The
-    streaming callback writes ordered decoded blocks directly to the output
-    descriptor, so no full decompressed buffer is allocated. Concatenated
-    independent members stream in order; unsupported/ordinary GZIP falls back
-    to the general decoder, discarding partial temporary output before
-    fallback.
+  - For non-BGZF files up to 512 MiB compressed, probes the first 1 MiB for
+    the nine-byte pigz marker as a format hint. If the marker is found, the
+    rest of the input is read into memory and `pidb_gzip_decompress_stream()`
+    is invoked with the configured worker count. Ordinary GZIP without a
+    marker in the probe window skips pidb without a full read or scan
+    (independent files with much larger `-b` blocks also fall back to the
+    general decoder). The streaming callback writes ordered decoded blocks
+    directly to the output descriptor, so no full decompressed buffer is
+    allocated. Concatenated independent members stream in order;
+    unsupported/ordinary GZIP falls back to the general decoder, discarding
+    partial temporary output before fallback.
   - If pidb reports `PIDB_ERR_GZIP_NOT_INDEPENDENT`,
     `PIDB_ERR_GZIP_TRIAL_BUDGET`, or `PIDB_ERR_UNSUPPORTED` and output has not
     irreversibly reached stdout (non-stdout output, or no bytes emitted yet),

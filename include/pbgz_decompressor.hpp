@@ -619,86 +619,47 @@ seek_fd_start(int fd)
 #endif
 }
 
-// Scan a seekable descriptor for the pigz -i synchronization marker. This is
-// only a fast format hint: the pidb GZIP adapter performs full validation.
+// Look for the pigz -i double sync-flush marker (00 00 ff ff 00 00 00 ff ff).
+// This is only a format hint; pidb validates the gzip stream and its markers.
 inline bool
-is_pigz_independent_fd(int fd, size_t fileSize)
+has_pigz_marker(const uint8_t* data, size_t size)
 {
     static const uint8_t marker[9] = {
         0x00, 0x00, 0xff, 0xff, 0x00, 0x00, 0x00, 0xff, 0xff
     };
-    constexpr size_t BUFFER_SIZE = 256U * 1024U;
-    std::vector<uint8_t> buffer(BUFFER_SIZE + 8);
-    size_t carry = 0;
-    size_t total = 0;
-    seek_fd_start(fd);
-    while (total < fileSize) {
-        size_t want = std::min(BUFFER_SIZE, fileSize - total);
-        uint8_t* target = buffer.data() + carry;
-        size_t got = 0;
-        while (got < want) {
-            const auto n = PBGZ_READ(fd, target + got, want - got);
-            if (n < 0) {
-                if (errno == EINTR) {
-                    continue;
-                }
-                seek_fd_start(fd);
-                return false;
-            }
-            if (n == 0) {
-                break;
-            }
-            got += static_cast<size_t>(n);
+    size_t scan = 0;
+    while (scan + sizeof(marker) <= size) {
+        const uint8_t* hit = static_cast<const uint8_t*>(
+            std::memchr(data + scan, 0, size - sizeof(marker) + 1 - scan));
+        if (hit == nullptr) {
+            return false;
         }
-        if (got == 0) {
-            break;
+        const size_t pos = static_cast<size_t>(hit - data);
+        if (std::memcmp(hit, marker, sizeof(marker)) == 0) {
+            return true;
         }
-        const size_t available = carry + got;
-        const uint8_t* data = buffer.data();
-        size_t scan = 0;
-        while (scan + 9 <= available) {
-            const uint8_t* hit = static_cast<const uint8_t*>(
-                std::memchr(data + scan, 0, available - 9 - scan + 1));
-            if (hit == nullptr) {
-                break;
-            }
-            const size_t pos = static_cast<size_t>(hit - data);
-            if (std::memcmp(hit, marker, 9) == 0) {
-                seek_fd_start(fd);
-                return true;
-            }
-            scan = pos + 1;
-        }
-        carry = std::min<size_t>(available, 8);
-        std::memmove(buffer.data(), buffer.data() + (available - carry), carry);
-        total += got;
+        scan = pos + 1;
     }
-    seek_fd_start(fd);
     return false;
 }
 
 inline bool
-read_all_fd(int fd, size_t fileSize, std::vector<uint8_t>& data)
+read_exact_fd(int fd, uint8_t* data, size_t size)
 {
-    data.resize(fileSize);
-    seek_fd_start(fd);
     size_t done = 0;
-    while (done < fileSize) {
-        const auto n = PBGZ_READ(fd, data.data() + done, fileSize - done);
+    while (done < size) {
+        const auto n = PBGZ_READ(fd, data + done, size - done);
         if (n < 0) {
             if (errno == EINTR) {
                 continue;
             }
-            seek_fd_start(fd);
             return false;
         }
         if (n == 0) {
-            seek_fd_start(fd);
             return false;
         }
         done += static_cast<size_t>(n);
     }
-    seek_fd_start(fd);
     return true;
 }
 
@@ -712,39 +673,42 @@ inline PidbGzipInput
 load_pidb_gzip_input(int fd, size_t fileSize)
 {
     constexpr uint64_t maxPidbInput = 512ULL << 20;
+    // pigz -i ends every independent block with a double sync-flush marker.
+    // Its default block is 128 KiB, so the first marker appears within the
+    // first ~132 KiB even for incompressible data.  Probe only a prefix of the
+    // stream: ordinary gzip files then fall back without a full read and scan.
+    // Independent files with much larger -b blocks use the general path.
+    constexpr size_t probeSize = 1U << 20;
     PidbGzipInput result;
     if (fileSize == 0 || fileSize > maxPidbInput) {
         return result;
     }
+    const size_t probeBytes = std::min(fileSize, probeSize);
     try {
-        if (!read_all_fd(fd, fileSize, result.data)) {
-            return PidbGzipInput{};
-        }
+        result.data.resize(probeBytes);
     } catch (const std::bad_alloc&) {
         return PidbGzipInput{};
     }
-    static const uint8_t marker[9] = {
-        0x00, 0x00, 0xff, 0xff, 0x00, 0x00, 0x00, 0xff, 0xff
-    };
-    bool foundMarker = false;
-    size_t scan = 0;
-    while (scan + 9 <= result.data.size()) {
-        const uint8_t* hit = static_cast<const uint8_t*>(
-            std::memchr(result.data.data() + scan, 0,
-                        result.data.size() - 9 - scan + 1));
-        if (hit == nullptr) {
-            break;
-        }
-        const size_t pos = static_cast<size_t>(hit - result.data.data());
-        if (std::memcmp(hit, marker, 9) == 0) {
-            foundMarker = true;
-            break;
-        }
-        scan = pos + 1;
-    }
-    if (!foundMarker) {
+    seek_fd_start(fd);
+    if (!read_exact_fd(fd, result.data.data(), probeBytes)
+        || !has_pigz_marker(result.data.data(), result.data.size())) {
+        seek_fd_start(fd);
         return PidbGzipInput{};
     }
+    if (probeBytes < fileSize) {
+        try {
+            result.data.resize(fileSize);
+        } catch (const std::bad_alloc&) {
+            seek_fd_start(fd);
+            return PidbGzipInput{};
+        }
+        if (!read_exact_fd(fd, result.data.data() + probeBytes,
+                           fileSize - probeBytes)) {
+            seek_fd_start(fd);
+            return PidbGzipInput{};
+        }
+    }
+    seek_fd_start(fd);
     result.applicable = true;
     return result;
 }

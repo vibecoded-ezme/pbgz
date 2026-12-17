@@ -60,11 +60,14 @@
   compiled into the `pbgz` target. There is no fetch step, CMake option or
   extra dependency for it.
 - pidb is tried for regular, non-BGZF files up to 512 MiB compressed. pbgz
-  reads the whole input into memory and scans it for the nine-byte `pigz -i`
-  sync-flush marker (`00 00 ff ff 00 00 00 ff ff`) as a cheap format hint. If
-  the marker is present, `pidb_gzip_decompress_stream()` is called with
-  `min(threads, 64)` workers. If it is absent the buffer is freed and the
-  input goes to the general gzip path; that path then reads the file again.
+  probes only the first 1 MiB for the nine-byte `pigz -i` sync-flush marker
+  (`00 00 ff ff 00 00 00 ff ff`) as a format hint. pigz's default block is
+  128 KiB, so the first marker appears within the first ~132 KiB even for
+  incompressible data. If the marker is found, the rest of the input is read
+  into memory and `pidb_gzip_decompress_stream()` is called with
+  `min(threads, 64)` workers. Otherwise the probe buffer is freed and the
+  input goes straight to the general gzip path without a full extra read;
+  independent-block files with much larger `-b` blocks also take that path.
 - pidb runs even at `-T 1` and `-T 2` (with one or two workers); the
   single-thread fallback for other generic gzip does not apply to it.
   Concatenated independent gzip members are accepted and streamed in order.
@@ -87,9 +90,10 @@
   output. Header, CRC32, ISIZE and backend errors are reported, not retried;
   exceeding `-M` aborts with the limit error.
 - Memory: the compressed input copy plus pidb's reusable ordered slot buffers
-  (about 72-76 MiB RSS on the 69.6 MB Silesia `pigz -i` file). Inputs over
-  512 MiB compressed and stdin skip pidb and stay on the existing paths with
-  bounded memory.
+  (about 72-76 MiB RSS on the 69.6 MB Silesia `pigz -i` file). Ordinary gzip
+  only holds the 1 MiB probe buffer before falling back. Inputs over 512 MiB
+  compressed and stdin skip pidb and stay on the existing paths with bounded
+  memory.
 
 ## musl allocator
 
